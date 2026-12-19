@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sprint-Check | CENG413</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    .container { max-width: 960px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 24px; color: #fff; }
+    .badge { background: #1e293b; border: 1px solid #334155; padding: 4px 10px; border-radius: 999px; font-size: 12px; color: #38bdf8; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+    input, select, textarea, button { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #334155; width: auto; padding: 6px 10px; font-size: 12px; }
+    button.danger { background: #dc2626; width: auto; padding: 6px 10px; font-size: 12px; }
+    .item { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+    .item.active { border-color: #3b82f6; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .archived { opacity: 0.55; }
+    .prio { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #334155; margin-left: 6px; }
+    .prio.High { background: #991b1b; }
+    .prio.Medium { background: #854d0e; }
+    .prio.Low { background: #166534; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Sprint-Check · Proje &amp; Epik</h1>
+      <span id="dbBadge" class="badge">Bağlanıyor...</span>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Projeler (FR-01 – FR-03)</h3>
+        <input id="pName" placeholder="Proje adı (ör. OkanBilet)" />
+        <input id="pDesc" placeholder="Kısa açıklama" />
+        <button onclick="addProject()">Proje Oluştur</button>
+        <div id="projectList"></div>
+      </div>
+
+      <div class="card">
+        <h3 id="epicTitle">Epikler (Önce proje seçin)</h3>
+        <input id="eTitle" placeholder="Epik başlığı (ör. Bilet Alma)" />
+        <select id="ePrio">
+          <option value="High">Yüksek (High)</option>
+          <option value="Medium" selected>Orta (Medium)</option>
+          <option value="Low">Düşük (Low)</option>
+        </select>
+        <button onclick="addEpic()">Epik Ekle</button>
+        <div id="epicList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedProjectId = null;
+
+    async function loadStatus() {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      document.getElementById('dbBadge').textContent = 'Mod: ' + data.database;
+    }
+
+    async function loadProjects() {
+      const res = await fetch('/api/projects');
+      const projects = await res.json();
+      const el = document.getElementById('projectList');
+      el.innerHTML = projects.length ? '' : '<p class="muted">Henüz proje yok.</p>';
+      projects.forEach(p => {
+        const div = document.createElement('div');
+        div.className = 'item' + (p.id === selectedProjectId ? ' active' : '') + (p.archived ? ' archived' : '');
+        div.innerHTML = `
+          <div onclick="selectProject(${p.id}, '${p.name.replace(/'/g, "\\'")}')">
+            <strong>${p.name}</strong>${p.archived ? ' <span class="muted">(Arşiv)</span>' : ''}
+            <div class="muted">${p.description || ''}</div>
+          </div>
+          <button class="secondary" onclick="toggleArchive(${p.id}, ${!p.archived})">${p.archived ? 'Geri Al' : 'Arşivle'}</button>
+        `;
+        el.appendChild(div);
+      });
+    }
+
+    async function addProject() {
+      const name = document.getElementById('pName').value.trim();
+      const description = document.getElementById('pDesc').value.trim();
+      if (!name) return;
+      await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description })
+      });
+      document.getElementById('pName').value = '';
+      document.getElementById('pDesc').value = '';
+      loadProjects();
+    }
+
+    async function toggleArchive(id, archived) {
+      await fetch('/api/projects/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived })
+      });
+      loadProjects();
+    }
+
+    function selectProject(id, name) {
+      selectedProjectId = id;
+      document.getElementById('epicTitle').textContent = 'Epikler · ' + name;
+      loadProjects();
+      loadEpics();
+    }
+
+    async function loadEpics() {
+      if (!selectedProjectId) return;
+      const res = await fetch(`/api/projects/${selectedProjectId}/epics`);
+      const epics = await res.json();
+      const el = document.getElementById('epicList');
+      el.innerHTML = epics.length ? '' : '<p class="muted">Bu projede henüz epik yok.</p>';
+      epics.forEach(e => {
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.innerHTML = `
+          <div><strong>${e.title}</strong><span class="prio ${e.priority}">${e.priority}</span></div>
+          <button class="danger" onclick="deleteEpic(${e.id})">Sil</button>
+        `;
+        el.appendChild(div);
+      });
+    }
+
+    async function addEpic() {
+      if (!selectedProjectId) return alert('Önce soldan bir proje seç.');
+      const title = document.getElementById('eTitle').value.trim();
+      const priority = document.getElementById('ePrio').value;
+      if (!title) return;
+      await fetch(`/api/projects/${selectedProjectId}/epics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, priority })
+      });
+      document.getElementById('eTitle').value = '';
+      loadEpics();
+    }
+
+    async function deleteEpic(id) {
+      await fetch('/api/epics/' + id, { method: 'DELETE' });
+      loadEpics();
+    }
+
+    loadStatus();
+    loadProjects();
+  </script>
+</body>
+</html>
