@@ -178,6 +178,178 @@ app.delete('/api/epics/:id', async (req, res) => {
   }
 });
 
+// --- 2. BLOK API: GEREKSİNİMLER (FR-05 – FR-08) ---
+if (!useDb) {
+  memory.requirements = memory.requirements || [];
+  memory.testCases = memory.testCases || [];
+  memory.testSteps = memory.testSteps || [];
+  memory.nextReqId = memory.nextReqId || 1;
+  memory.nextTestId = memory.nextTestId || 1;
+  memory.nextStepId = memory.nextStepId || 1;
+}
+
+app.get('/api/epics/:epicId/requirements', async (req, res) => {
+  const epicId = Number(req.params.epicId);
+  try {
+    if (!useDb) return res.json(memory.requirements.filter(r => r.epic_id === epicId));
+    const { rows } = await pool.query('SELECT * FROM requirements WHERE epic_id = $1 ORDER BY id DESC', [epicId]);
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/epics/:epicId/requirements', async (req, res) => {
+  const epicId = Number(req.params.epicId);
+  const { title, acceptance_criteria = '' } = req.body;
+  if (!title || !title.trim()) return res.status(400).json({ error: 'Gereksinim basligi zorunludur.' });
+  try {
+    if (!useDb) {
+      const r = { id: memory.nextReqId++, epic_id: epicId, title: title.trim(), acceptance_criteria, created_at: new Date().toISOString() };
+      memory.requirements.unshift(r);
+      return res.status(201).json(r);
+    }
+    const { rows } = await pool.query(
+      'INSERT INTO requirements (epic_id, title, acceptance_criteria) VALUES ($1, $2, $3) RETURNING *',
+      [epicId, title.trim(), acceptance_criteria]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/requirements/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    if (!useDb) {
+      memory.requirements = memory.requirements.filter(r => r.id !== id);
+      return res.status(204).end();
+    }
+    await pool.query('DELETE FROM requirements WHERE id = $1', [id]);
+    res.status(204).end();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// --- 3. BLOK API: TEST SENARYOLARI VE ADIMLARI (FR-09 – FR-13) ---
+app.get('/api/requirements/:reqId/tests', async (req, res) => {
+  const reqId = Number(req.params.reqId);
+  try {
+    if (!useDb) {
+      const tests = memory.testCases
+        .filter(t => t.requirement_id === reqId)
+        .map(t => ({
+          ...t,
+          steps: memory.testSteps
+            .filter(s => s.test_case_id === t.id)
+            .sort((a, b) => a.step_order - b.step_order)
+        }));
+      return res.json(tests);
+    }
+    const { rows: tests } = await pool.query('SELECT * FROM test_cases WHERE requirement_id = $1 ORDER BY id DESC', [reqId]);
+    for (const t of tests) {
+      const { rows: steps } = await pool.query(
+        'SELECT * FROM test_steps WHERE test_case_id = $1 ORDER BY step_order ASC',
+        [t.id]
+      );
+      t.steps = steps;
+    }
+    res.json(tests);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/requirements/:reqId/tests', async (req, res) => {
+  const reqId = Number(req.params.reqId);
+  const { title, steps = [] } = req.body;
+  if (!title || !title.trim()) return res.status(400).json({ error: 'Test basligi zorunludur.' });
+  try {
+    if (!useDb) {
+      const t = { id: memory.nextTestId++, requirement_id: reqId, title: title.trim(), created_at: new Date().toISOString() };
+      memory.testCases.unshift(t);
+      const createdSteps = steps.map((inst, idx) => {
+        const s = { id: memory.nextStepId++, test_case_id: t.id, step_order: idx + 1, instruction: String(inst).trim(), status: 'pending' };
+        memory.testSteps.push(s);
+        return s;
+      });
+      return res.status(201).json({ ...t, steps: createdSteps });
+    }
+    const { rows } = await pool.query(
+      'INSERT INTO test_cases (requirement_id, title) VALUES ($1, $2) RETURNING *',
+      [reqId, title.trim()]
+    );
+    const t = rows[0];
+    const createdSteps = [];
+    for (let i = 0; i < steps.length; i++) {
+      const { rows: sRows } = await pool.query(
+        'INSERT INTO test_steps (test_case_id, step_order, instruction, status) VALUES ($1, $2, $3, $4) RETURNING *',
+        [t.id, i + 1, String(steps[i]).trim(), 'pending']
+      );
+      createdSteps.push(sRows[0]);
+    }
+    res.status(201).json({ ...t, steps: createdSteps });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/tests/:id/copy', async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    if (!useDb) {
+      const orig = memory.testCases.find(t => t.id === id);
+      if (!orig) return res.status(404).json({ error: 'Test bulunamadi.' });
+      const copy = { id: memory.nextTestId++, requirement_id: orig.requirement_id, title: orig.title + ' (Kopya)', created_at: new Date().toISOString() };
+      memory.testCases.unshift(copy);
+      const origSteps = memory.testSteps.filter(s => s.test_case_id === id).sort((a, b) => a.step_order - b.step_order);
+      const newSteps = origSteps.map((s, idx) => {
+        const ns = { id: memory.nextStepId++, test_case_id: copy.id, step_order: idx + 1, instruction: s.instruction, status: 'pending' };
+        memory.testSteps.push(ns);
+        return ns;
+      });
+      return res.status(201).json({ ...copy, steps: newSteps });
+    }
+    const { rows: origRows } = await pool.query('SELECT * FROM test_cases WHERE id = $1', [id]);
+    if (!origRows.length) return res.status(404).json({ error: 'Test bulunamadi.' });
+    const orig = origRows[0];
+    const { rows: copyRows } = await pool.query(
+      'INSERT INTO test_cases (requirement_id, title) VALUES ($1, $2) RETURNING *',
+      [orig.requirement_id, orig.title + ' (Kopya)']
+    );
+    const copy = copyRows[0];
+    const { rows: origSteps } = await pool.query('SELECT * FROM test_steps WHERE test_case_id = $1 ORDER BY step_order ASC', [id]);
+    const newSteps = [];
+    for (const s of origSteps) {
+      const { rows: nsRows } = await pool.query(
+        'INSERT INTO test_steps (test_case_id, step_order, instruction, status) VALUES ($1, $2, $3, $4) RETURNING *',
+        [copy.id, s.step_order, s.instruction, 'pending']
+      );
+      newSteps.push(nsRows[0]);
+    }
+    res.status(201).json({ ...copy, steps: newSteps });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/tests/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    if (!useDb) {
+      memory.testCases = memory.testCases.filter(t => t.id !== id);
+      memory.testSteps = memory.testSteps.filter(s => s.test_case_id !== id);
+      return res.status(204).end();
+    }
+    await pool.query('DELETE FROM test_cases WHERE id = $1', [id]);
+    res.status(204).end();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Durum bilgisi
 app.get('/api/status', (req, res) => {
   res.json({ database: useDb ? 'PostgreSQL' : 'In-Memory' });

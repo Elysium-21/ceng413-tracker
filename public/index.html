@@ -5,45 +5,47 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sprint-Check | CENG413</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
-    .container { max-width: 960px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
-    h1 { margin: 0; font-size: 24px; color: #fff; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 20px; }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 22px; color: #fff; }
     .badge { background: #1e293b; border: 1px solid #334155; padding: 4px 10px; border-radius: 999px; font-size: 12px; color: #38bdf8; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
-    input, select, textarea, button { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
+    input, select, textarea, button { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 9px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-family: inherit; }
     button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
-    button.secondary { background: #334155; width: auto; padding: 6px 10px; font-size: 12px; }
-    button.danger { background: #dc2626; width: auto; padding: 6px 10px; font-size: 12px; }
-    .item { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+    button.secondary { background: #334155; width: auto; padding: 5px 9px; font-size: 12px; margin-top: 0; }
+    button.danger { background: #dc2626; width: auto; padding: 5px 9px; font-size: 12px; margin-top: 0; }
+    .item { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; margin-top: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; cursor: pointer; }
     .item.active { border-color: #3b82f6; }
-    .muted { color: #94a3b8; font-size: 13px; }
+    .muted { color: #94a3b8; font-size: 12px; }
     .archived { opacity: 0.55; }
-    .prio { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #334155; margin-left: 6px; }
-    .prio.High { background: #991b1b; }
-    .prio.Medium { background: #854d0e; }
-    .prio.Low { background: #166534; }
+    .actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .prio { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #334155; margin-left: 6px; }
+    .prio.High { background: #991b1b; } .prio.Medium { background: #854d0e; } .prio.Low { background: #166534; }
+    ol { margin: 6px 0 0 18px; padding: 0; font-size: 12px; color: #cbd5e1; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>Sprint-Check · Proje &amp; Epik</h1>
+      <h1>Sprint-Check · Proje, Epik, Gereksinim &amp; Testler</h1>
       <span id="dbBadge" class="badge">Bağlanıyor...</span>
     </header>
 
     <div class="grid">
+      <!-- 1. Projeler -->
       <div class="card">
-        <h3>Projeler (FR-01 – FR-03)</h3>
+        <h3>1. Projeler (FR-01 – FR-03)</h3>
         <input id="pName" placeholder="Proje adı (ör. OkanBilet)" />
         <input id="pDesc" placeholder="Kısa açıklama" />
         <button onclick="addProject()">Proje Oluştur</button>
         <div id="projectList"></div>
       </div>
 
+      <!-- 2. Epikler -->
       <div class="card">
-        <h3 id="epicTitle">Epikler (Önce proje seçin)</h3>
+        <h3 id="epicTitle">2. Epikler (Önce proje seçin)</h3>
         <input id="eTitle" placeholder="Epik başlığı (ör. Bilet Alma)" />
         <select id="ePrio">
           <option value="High">Yüksek (High)</option>
@@ -53,11 +55,31 @@
         <button onclick="addEpic()">Epik Ekle</button>
         <div id="epicList"></div>
       </div>
+
+      <!-- 3. Gereksinimler -->
+      <div class="card">
+        <h3 id="reqTitle">3. Gereksinimler (Önce epik seçin)</h3>
+        <input id="rTitle" placeholder="Gereksinim (ör. Kontenjan dolunca bilet satılmamalı)" />
+        <input id="rCriteria" placeholder="Kabul kriteri (opsiyonel)" />
+        <button onclick="addReq()">Gereksinim Ekle</button>
+        <div id="reqList"></div>
+      </div>
+
+      <!-- 4. Test Senaryoları -->
+      <div class="card">
+        <h3 id="testTitle">4. Test Senaryoları (Önce gereksinim seçin)</h3>
+        <input id="tTitle" placeholder="Test adı (ör. Kontenjan sınırı kontrolü)" />
+        <textarea id="tSteps" rows="3" placeholder="Her satıra bir adım yazın:&#10;Etkinliği aç&#10;101. bileti al&#10;Kontenjan dolu uyarısını gör"></textarea>
+        <button onclick="addTest()">Test Senaryosu Ekle</button>
+        <div id="testList"></div>
+      </div>
     </div>
   </div>
 
   <script>
     let selectedProjectId = null;
+    let selectedEpicId = null;
+    let selectedReqId = null;
 
     async function loadStatus() {
       const res = await fetch('/api/status');
@@ -66,8 +88,7 @@
     }
 
     async function loadProjects() {
-      const res = await fetch('/api/projects');
-      const projects = await res.json();
+      const projects = await (await fetch('/api/projects')).json();
       const el = document.getElementById('projectList');
       el.innerHTML = projects.length ? '' : '<p class="muted">Henüz proje yok.</p>';
       projects.forEach(p => {
@@ -78,20 +99,19 @@
             <strong>${p.name}</strong>${p.archived ? ' <span class="muted">(Arşiv)</span>' : ''}
             <div class="muted">${p.description || ''}</div>
           </div>
-          <button class="secondary" onclick="toggleArchive(${p.id}, ${!p.archived})">${p.archived ? 'Geri Al' : 'Arşivle'}</button>
-        `;
+          <div class="actions">
+            <button class="secondary" onclick="toggleArchive(${p.id}, ${!p.archived})">${p.archived ? 'Geri Al' : 'Arşivle'}</button>
+          </div>`;
         el.appendChild(div);
       });
     }
 
     async function addProject() {
       const name = document.getElementById('pName').value.trim();
-      const description = document.getElementById('pDesc').value.trim();
       if (!name) return;
       await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description })
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description: document.getElementById('pDesc').value.trim() })
       });
       document.getElementById('pName').value = '';
       document.getElementById('pDesc').value = '';
@@ -100,46 +120,48 @@
 
     async function toggleArchive(id, archived) {
       await fetch('/api/projects/' + id, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ archived })
       });
       loadProjects();
     }
 
     function selectProject(id, name) {
-      selectedProjectId = id;
-      document.getElementById('epicTitle').textContent = 'Epikler · ' + name;
-      loadProjects();
-      loadEpics();
+      selectedProjectId = id; selectedEpicId = null; selectedReqId = null;
+      document.getElementById('epicTitle').textContent = '2. Epikler · ' + name;
+      document.getElementById('reqTitle').textContent = '3. Gereksinimler (Önce epik seçin)';
+      document.getElementById('testTitle').textContent = '4. Test Senaryoları (Önce gereksinim seçin)';
+      document.getElementById('reqList').innerHTML = '';
+      document.getElementById('testList').innerHTML = '';
+      loadProjects(); loadEpics();
     }
 
     async function loadEpics() {
       if (!selectedProjectId) return;
-      const res = await fetch(`/api/projects/${selectedProjectId}/epics`);
-      const epics = await res.json();
+      const epics = await (await fetch(`/api/projects/${selectedProjectId}/epics`)).json();
       const el = document.getElementById('epicList');
       el.innerHTML = epics.length ? '' : '<p class="muted">Bu projede henüz epik yok.</p>';
       epics.forEach(e => {
         const div = document.createElement('div');
-        div.className = 'item';
+        div.className = 'item' + (e.id === selectedEpicId ? ' active' : '');
         div.innerHTML = `
-          <div><strong>${e.title}</strong><span class="prio ${e.priority}">${e.priority}</span></div>
-          <button class="danger" onclick="deleteEpic(${e.id})">Sil</button>
-        `;
+          <div onclick="selectEpic(${e.id}, '${e.title.replace(/'/g, "\\'")}')">
+            <strong>${e.title}</strong><span class="prio ${e.priority}">${e.priority}</span>
+          </div>
+          <div class="actions">
+            <button class="danger" onclick="deleteEpic(${e.id})">Sil</button>
+          </div>`;
         el.appendChild(div);
       });
     }
 
     async function addEpic() {
-      if (!selectedProjectId) return alert('Önce soldan bir proje seç.');
+      if (!selectedProjectId) return alert('Önce bir proje seç.');
       const title = document.getElementById('eTitle').value.trim();
-      const priority = document.getElementById('ePrio').value;
       if (!title) return;
       await fetch(`/api/projects/${selectedProjectId}/epics`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, priority })
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, priority: document.getElementById('ePrio').value })
       });
       document.getElementById('eTitle').value = '';
       loadEpics();
@@ -150,8 +172,105 @@
       loadEpics();
     }
 
-    loadStatus();
-    loadProjects();
+    function selectEpic(id, title) {
+      selectedEpicId = id; selectedReqId = null;
+      document.getElementById('reqTitle').textContent = '3. Gereksinimler · ' + title;
+      document.getElementById('testTitle').textContent = '4. Test Senaryoları (Önce gereksinim seçin)';
+      document.getElementById('testList').innerHTML = '';
+      loadEpics(); loadReqs();
+    }
+
+    async function loadReqs() {
+      if (!selectedEpicId) return;
+      const reqs = await (await fetch(`/api/epics/${selectedEpicId}/requirements`)).json();
+      const el = document.getElementById('reqList');
+      el.innerHTML = reqs.length ? '' : '<p class="muted">Bu epikte henüz gereksinim yok.</p>';
+      reqs.forEach(r => {
+        const div = document.createElement('div');
+        div.className = 'item' + (r.id === selectedReqId ? ' active' : '');
+        div.innerHTML = `
+          <div onclick="selectReq(${r.id}, '${r.title.replace(/'/g, "\\'")}')">
+            <strong>${r.title}</strong>
+            <div class="muted">${r.acceptance_criteria || ''}</div>
+          </div>
+          <div class="actions">
+            <button class="danger" onclick="deleteReq(${r.id})">Sil</button>
+          </div>`;
+        el.appendChild(div);
+      });
+    }
+
+    async function addReq() {
+      if (!selectedEpicId) return alert('Önce bir epik seç.');
+      const title = document.getElementById('rTitle').value.trim();
+      if (!title) return;
+      await fetch(`/api/epics/${selectedEpicId}/requirements`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, acceptance_criteria: document.getElementById('rCriteria').value.trim() })
+      });
+      document.getElementById('rTitle').value = '';
+      document.getElementById('rCriteria').value = '';
+      loadReqs();
+    }
+
+    async function deleteReq(id) {
+      await fetch('/api/requirements/' + id, { method: 'DELETE' });
+      loadReqs();
+    }
+
+    function selectReq(id, title) {
+      selectedReqId = id;
+      document.getElementById('testTitle').textContent = '4. Test Senaryoları · ' + title;
+      loadReqs(); loadTests();
+    }
+
+    async function loadTests() {
+      if (!selectedReqId) return;
+      const tests = await (await fetch(`/api/requirements/${selectedReqId}/tests`)).json();
+      const el = document.getElementById('testList');
+      el.innerHTML = tests.length ? '' : '<p class="muted">Bu gereksinime bağlı test yok.</p>';
+      tests.forEach(t => {
+        const stepsHtml = (t.steps || []).map(s => `<li>${s.instruction}</li>`).join('');
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.innerHTML = `
+          <div>
+            <strong>${t.title}</strong>
+            <ol>${stepsHtml}</ol>
+          </div>
+          <div class="actions">
+            <button class="secondary" onclick="copyTest(${t.id})">Kopyala</button>
+            <button class="danger" onclick="deleteTest(${t.id})">Sil</button>
+          </div>`;
+        el.appendChild(div);
+      });
+    }
+
+    async function addTest() {
+      if (!selectedReqId) return alert('Önce bir gereksinim seç.');
+      const title = document.getElementById('tTitle').value.trim();
+      const steps = document.getElementById('tSteps').value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (!title) return;
+      await fetch(`/api/requirements/${selectedReqId}/tests`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, steps })
+      });
+      document.getElementById('tTitle').value = '';
+      document.getElementById('tSteps').value = '';
+      loadTests();
+    }
+
+    async function copyTest(id) {
+      await fetch(`/api/tests/${id}/copy`, { method: 'POST' });
+      loadTests();
+    }
+
+    async function deleteTest(id) {
+      await fetch('/api/tests/' + id, { method: 'DELETE' });
+      loadTests();
+    }
+
+    loadStatus(); loadProjects();
   </script>
 </body>
 </html>
