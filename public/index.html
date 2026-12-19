@@ -78,7 +78,7 @@
     .row-main { flex: 1; min-width: 220px; }
     .row-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
-    .badge.verified, .badge.passed, .badge.Low, .badge.active, .badge.ai-on { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge.verified, .badge.passed, .badge.Low, .badge.active { background: var(--ok-bg); color: var(--ok-fg); }
     .badge.failed, .badge.High { background: var(--err-bg); color: var(--err-fg); }
     .badge.waiting, .badge.pending, .badge.Medium, .badge.planned { background: var(--warn-bg); color: var(--warn-fg); }
     .badge.not_run, .badge.completed, .badge.neutral, .badge.role { background: var(--gray-bg); color: var(--gray-fg); }
@@ -110,10 +110,6 @@
     .auth-tab.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
     .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: grid; place-items: center; z-index: 50; padding: 20px; }
     .modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 480px; display: grid; gap: 10px; max-height: 88vh; overflow-y: auto; }
-    .modal.wide { max-width: 640px; }
-    .draft-card { background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .draft-card ol { margin: 8px 0 10px; padding-left: 18px; font-size: 13px; }
-    .ai-text { white-space: pre-wrap; background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.5; }
     .log-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
     .log-row:first-of-type { border-top: none; }
     .toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; z-index: 60; max-width: 420px; }
@@ -142,18 +138,6 @@
         qaWaitingTitle: 'No projects yet',
         qaWaitingDesc: 'You are signed in as QA. Ask a PM or BA to create the first project, or sign out and register as PM.',
         roleLabel: 'Role',
-        aiReady: 'AI: Ready',
-        aiOff: 'AI: Off',
-        aiDraftTests: 'AI Draft Tests',
-        aiSprintSummary: 'AI Sprint Summary',
-        aiDraftTitle: 'Review AI Test Drafts',
-        aiDraftNote: 'Human-in-the-loop: Accept saves the draft as a test case. Reject discards it.',
-        aiSummaryTitle: 'AI Sprint Summary',
-        aiLoading: 'Asking VibeHub AI Gateway...',
-        aiNotConfiguredTitle: 'AI Gateway is not configured yet',
-        aiNotConfiguredBody: 'To activate AI Draft Tests and AI Sprint Summary, open VibeHub → Erişim and enable "AI Gateway iste", then redeploy so VK_LLM_API_KEY and VK_LLM_BASE_URL are injected into the container. No API keys are ever stored in source code.',
-        acceptSave: 'Accept & Save',
-        reject: 'Reject',
         close: 'Close',
         newProject: 'New project',
         createProject: 'Create project',
@@ -257,16 +241,7 @@
         editReq: 'Edit requirement',
         remove: 'Remove',
         stepsCount: 'step(s)',
-        reqCount: 'req(s)',
-        savedDraft: 'Draft saved as test case!',
-        aiSuggest: 'AI Suggestions',
-        aiSuggestTitle: 'AI QA Coach',
-        aiStepGuide: 'Pass / Fail decision guide',
-        aiPassWhen: 'Pass when',
-        aiFailWhen: 'Fail when',
-        aiEdgeSuggestions: 'Improvement & edge-case suggestions',
-        aiFailureHint: 'Possible root cause / check hint',
-        aiRecommendedTest: 'Suggested follow-up test case'
+        reqCount: 'req(s)'
       },
       tr: {
         appName: 'Sprint-Check',
@@ -285,18 +260,6 @@
         qaWaitingTitle: 'Henüz proje yok',
         qaWaitingDesc: 'QA rolüyle giriş yaptınız. İlk projeyi bir PM veya BA oluşturmalı ya da çıkış yapıp PM hesabıyla kayıt olabilirsiniz.',
         roleLabel: 'Rol',
-        aiReady: 'AI: Hazır',
-        aiOff: 'AI: Kapalı',
-        aiDraftTests: 'AI Test Taslağı',
-        aiSprintSummary: 'AI Sprint Özeti',
-        aiDraftTitle: 'AI Test Taslaklarını İncele',
-        aiDraftNote: 'İnsan onayı: Kabul Et taslağı test senaryosu olarak kaydeder. Reddet siler.',
-        aiSummaryTitle: 'AI Sprint Özeti',
-        aiLoading: 'VibeHub AI Gateway bekleniyor...',
-        aiNotConfiguredTitle: 'AI Gateway henüz yapılandırılmadı',
-        aiNotConfiguredBody: 'AI Test Taslağı ve AI Sprint Özeti özelliklerini açmak için VibeHub → Erişim ekranında "AI Gateway iste" seçeneğini aktif edip yeniden dağıtın (VK_LLM_API_KEY ve VK_LLM_BASE_URL otomatik eklenir). Koda asla API anahtarı yazılmaz.',
-        acceptSave: 'Kabul Et & Kaydet',
-        reject: 'Reddet',
         close: 'Kapat',
         newProject: 'Yeni proje',
         createProject: 'Proje oluştur',
@@ -400,16 +363,7 @@
         editReq: 'Gereksinimi düzenle',
         remove: 'Çıkar',
         stepsCount: 'adım',
-        reqCount: 'gereksinim',
-        savedDraft: 'Taslak test senaryosu olarak kaydedildi!',
-        aiSuggest: 'AI Öneri',
-        aiSuggestTitle: 'AI Test Koçu',
-        aiStepGuide: 'Geçti / Kaldı karar rehberi',
-        aiPassWhen: 'Geçti say:',
-        aiFailWhen: 'Kaldı say:',
-        aiEdgeSuggestions: 'İyileştirme ve kenar durum önerileri',
-        aiFailureHint: 'Olası hata nedeni / kontrol ipucu',
-        aiRecommendedTest: 'Önerilen ek test senaryosu'
+        reqCount: 'gereksinim'
       }
     };
 
@@ -417,7 +371,6 @@
       lang: localStorage.getItem('sc_lang') || 'en',
       theme: localStorage.getItem('sc_theme') || 'light',
       dbMode: '...',
-      aiConfigured: false,
       user: null,
       authMode: 'login',
       authError: '',
@@ -491,9 +444,8 @@
 
     async function init() {
       applyTheme();
-      const st = await api('/api/status').catch(() => ({ database: 'Unknown', aiConfigured: false }));
+      const st = await api('/api/status').catch(() => ({ database: 'Unknown' }));
       state.dbMode = st.database;
-      state.aiConfigured = Boolean(st.aiConfigured);
       const me = await api('/api/auth/me').catch(() => ({ user: null }));
       state.user = me.user || null;
       if (state.user) {
@@ -554,7 +506,6 @@
             <div class="brand-icon">✓</div>
             <span>${esc(t('appName'))}</span>
             <span class="badge neutral">${esc(t('mode'))}: ${esc(state.dbMode)}</span>
-            <span class="badge ${state.aiConfigured ? 'ai-on' : 'neutral'}">${esc(state.aiConfigured ? t('aiReady') : t('aiOff'))}</span>
           </div>
           <div class="topbar-right">
             ${authArea}
@@ -797,7 +748,6 @@
           </div>
           <div class="row-actions">
             <span class="badge ${esc(r.derived_status)}">${esc(badgeLabel(r.derived_status))}</span>
-            <button class="sm" data-action="ai-draft-tests" data-id="${r.id}">${esc(t('aiDraftTests'))}</button>
             <button class="sm" data-action="open-req-tests" data-id="${r.id}">${esc(t('tabTests'))}</button>
             <button class="sm" data-action="open-edit-req" data-id="${r.id}">${esc(t('edit'))}</button>
             <button class="sm danger" data-action="delete-req" data-id="${r.id}">${esc(t('delete'))}</button>
@@ -876,7 +826,6 @@
           <div class="card-header">
             <h2>${esc(t('testsTitle'))}</h2>
             <div class="row-actions">
-              ${requirements.length ? `<button data-action="ai-draft-tests" data-id="${state.selectedReqForTest || requirements[0].id}">${esc(t('aiDraftTests'))}</button>` : ''}
               ${requirements.length ? `<button class="primary" data-action="toggle-form" data-form="test">${esc(t('newTest'))}</button>` : ''}
             </div>
           </div>
@@ -902,7 +851,6 @@
                     <div class="muted">${esc(tc.req_code)} · ${esc(tc.req_title)} · ${tc.steps.length} ${esc(t('stepsCount'))}${tc.created_by ? ` · ${esc(t('by'))} ${esc(tc.created_by)}` : ''} · <span class="badge ${esc(tc.req_status)}">${esc(badgeLabel(tc.req_status))}</span></div>
                   </div>
                   <div class="row-actions">
-                    <button class="sm" data-action="ai-test-suggest" data-id="${tc.id}">${esc(t('aiSuggest'))}</button>
                     <button class="sm" data-action="copy-test" data-id="${tc.id}">${esc(t('copy'))}</button>
                     <button class="sm primary" data-action="reset-test" data-id="${tc.id}">${esc(t('runReset'))}</button>
                     <button class="sm danger" data-action="delete-test" data-id="${tc.id}">${esc(t('delete'))}</button>
@@ -960,7 +908,6 @@
                 </select>
               ` : ''}
               <button class="primary" data-action="toggle-form" data-form="sprint">${esc(t('newSprint'))}</button>
-              ${activeSprint ? `<button data-action="ai-sprint-summary" data-id="${activeSprint.id}">${esc(t('aiSprintSummary'))}</button>` : ''}
             </div>
           </div>
           ${(state.showSprintForm || !sprints.length) ? `
@@ -1134,115 +1081,6 @@
           </div>
         `;
       }
-      if (m.type === 'ai-loading') {
-        return `
-          <div class="modal-backdrop">
-            <div class="modal">
-              <h3 style="margin:0">${esc(m.title)}</h3>
-              <p class="muted" style="margin:0">${esc(t('aiLoading'))}</p>
-            </div>
-          </div>
-        `;
-      }
-      if (m.type === 'ai-not-configured') {
-        return `
-          <div class="modal-backdrop">
-            <div class="modal">
-              <h3 style="margin:0">${esc(t('aiNotConfiguredTitle'))}</h3>
-              <p class="muted" style="margin:0;line-height:1.5">${esc(t('aiNotConfiguredBody'))}</p>
-              <div class="row-actions" style="justify-content:flex-end">
-                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-      if (m.type === 'ai-summary') {
-        return `
-          <div class="modal-backdrop">
-            <div class="modal wide">
-              <h3 style="margin:0">${esc(t('aiSummaryTitle'))} · ${esc(m.sprintName)}</h3>
-              <div class="ai-text">${esc(m.summary)}</div>
-              <div class="row-actions" style="justify-content:flex-end">
-                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-      if (m.type === 'ai-drafts') {
-        return `
-          <div class="modal-backdrop">
-            <div class="modal wide">
-              <h3 style="margin:0">${esc(t('aiDraftTitle'))} · ${esc(m.reqCode)}</h3>
-              <p class="muted" style="margin:0">${esc(t('aiDraftNote'))}</p>
-              ${m.drafts.map((d, idx) => `
-                <div class="draft-card">
-                  <strong>${esc(d.title)}</strong>
-                  <ol>${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-                  <div class="row-actions">
-                    <button type="button" class="sm primary" data-action="accept-draft" data-idx="${idx}">${esc(t('acceptSave'))}</button>
-                    <button type="button" class="sm danger" data-action="reject-draft" data-idx="${idx}">${esc(t('reject'))}</button>
-                  </div>
-                </div>
-              `).join('')}
-              <div class="row-actions" style="justify-content:flex-end">
-                <button type="button" data-action="close-modal">${esc(t('close'))}</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-      if (m.type === 'ai-advice') {
-        const a = m.advice || {};
-        const stepChecks = Array.isArray(a.step_checks) ? a.step_checks : [];
-        const suggestions = Array.isArray(a.suggestions) ? a.suggestions : [];
-        return `
-          <div class="modal-backdrop">
-            <div class="modal wide">
-              <h3 style="margin:0">${esc(t('aiSuggestTitle'))} · ${esc(m.testCode)}</h3>
-              ${stepChecks.length ? `
-                <div class="draft-card">
-                  <strong>${esc(t('aiStepGuide'))}</strong>
-                  <div style="display:grid;gap:8px;margin-top:8px;font-size:13px">
-                    ${stepChecks.map(sc => `
-                      <div>
-                        <strong>#${esc(sc.step_order)}</strong>
-                        ${sc.pass_when ? `<div><span class="badge passed">${esc(t('aiPassWhen'))}</span> ${esc(sc.pass_when)}</div>` : ''}
-                        ${sc.fail_when ? `<div style="margin-top:4px"><span class="badge failed">${esc(t('aiFailWhen'))}</span> ${esc(sc.fail_when)}</div>` : ''}
-                      </div>
-                    `).join('')}
-                  </div>
-                </div>
-              ` : ''}
-              ${suggestions.length ? `
-                <div class="draft-card">
-                  <strong>${esc(t('aiEdgeSuggestions'))}</strong>
-                  <ul style="margin:8px 0 0;padding-left:18px;font-size:13px">
-                    ${suggestions.map(s => `<li>${esc(s)}</li>`).join('')}
-                  </ul>
-                </div>
-              ` : ''}
-              ${a.failure_hint ? `
-                <div class="draft-card">
-                  <strong>${esc(t('aiFailureHint'))}</strong>
-                  <div style="margin-top:6px;font-size:13px;white-space:pre-wrap">${esc(a.failure_hint)}</div>
-                </div>
-              ` : ''}
-              ${a.recommended_test ? `
-                <div class="draft-card">
-                  <strong>${esc(t('aiRecommendedTest'))}: ${esc(a.recommended_test.title)}</strong>
-                  <ol>${a.recommended_test.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-                  <button type="button" class="sm primary" data-action="accept-advice-test">${esc(t('acceptSave'))}</button>
-                </div>
-              ` : ''}
-              <div class="row-actions" style="justify-content:flex-end">
-                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
       return '';
     }
 
@@ -1387,95 +1225,6 @@
         } else if (action === 'toggle-gaps') {
           state.traceGapsOnly = !state.traceGapsOnly;
           render();
-        } else if (action === 'ai-draft-tests') {
-          const reqObj = state.ws.requirements.find(r => r.id === id);
-          if (!reqObj) return;
-          state.modal = { type: 'ai-loading', title: t('aiDraftTests') };
-          render();
-          try {
-            const res = await api(`/api/ai/requirements/${id}/draft-tests`, {
-              method: 'POST', body: JSON.stringify({ lang: state.lang })
-            });
-            state.modal = { type: 'ai-drafts', reqId: id, reqCode: reqObj.code, drafts: res.drafts || [] };
-            render();
-          } catch (err) {
-            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
-              state.modal = { type: 'ai-not-configured' };
-            } else {
-              state.modal = null;
-              notify(err.message);
-            }
-            render();
-          }
-        } else if (action === 'accept-draft' && state.modal && state.modal.type === 'ai-drafts') {
-          const idx = Number(btn.dataset.idx);
-          const draft = state.modal.drafts[idx];
-          if (!draft) return;
-          await api(`/api/requirements/${state.modal.reqId}/tests`, {
-            method: 'POST',
-            body: JSON.stringify({ title: draft.title, steps: draft.steps, source: 'AI_ACCEPTED' })
-          });
-          state.modal.drafts.splice(idx, 1);
-          if (!state.modal.drafts.length) state.modal = null;
-          notify(t('savedDraft'));
-          await refresh();
-        } else if (action === 'reject-draft' && state.modal && state.modal.type === 'ai-drafts') {
-          const idx = Number(btn.dataset.idx);
-          state.modal.drafts.splice(idx, 1);
-          if (!state.modal.drafts.length) state.modal = null;
-          render();
-        } else if (action === 'ai-sprint-summary') {
-          const sprint = state.ws.sprints.find(s => s.id === id);
-          if (!sprint) return;
-          state.modal = { type: 'ai-loading', title: t('aiSprintSummary') };
-          render();
-          try {
-            const res = await api(`/api/ai/sprints/${id}/summary`, {
-              method: 'POST', body: JSON.stringify({ lang: state.lang })
-            });
-            state.modal = { type: 'ai-summary', sprintName: sprint.name, summary: res.summary };
-            await refresh();
-          } catch (err) {
-            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
-              state.modal = { type: 'ai-not-configured' };
-            } else {
-              state.modal = null;
-              notify(err.message);
-            }
-            render();
-          }
-        } else if (action === 'ai-test-suggest') {
-          state.modal = { type: 'ai-loading', title: t('aiSuggest') };
-          render();
-          try {
-            const res = await api(`/api/ai/tests/${id}/suggest`, {
-              method: 'POST', body: JSON.stringify({ lang: state.lang })
-            });
-            state.modal = {
-              type: 'ai-advice',
-              reqId: res.reqId,
-              testCode: res.testCode,
-              advice: res.advice
-            };
-            await refresh();
-          } catch (err) {
-            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
-              state.modal = { type: 'ai-not-configured' };
-            } else {
-              state.modal = null;
-              notify(err.message);
-            }
-            render();
-          }
-        } else if (action === 'accept-advice-test' && state.modal && state.modal.type === 'ai-advice' && state.modal.advice && state.modal.advice.recommended_test) {
-          const rt = state.modal.advice.recommended_test;
-          await api(`/api/requirements/${state.modal.reqId}/tests`, {
-            method: 'POST',
-            body: JSON.stringify({ title: rt.title, steps: rt.steps, source: 'AI_ACCEPTED' })
-          });
-          state.modal.advice.recommended_test = null;
-          notify(t('savedDraft'));
-          await refresh();
         }
       } catch (err) {
         notify(err.message);
