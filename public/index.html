@@ -24,6 +24,11 @@
     .prio { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #334155; margin-left: 6px; }
     .prio.High { background: #991b1b; } .prio.Medium { background: #854d0e; } .prio.Low { background: #166534; }
     ol { margin: 6px 0 0 18px; padding: 0; font-size: 12px; color: #cbd5e1; }
+    .status-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 6px; text-transform: uppercase; }
+.status-verified, .status-passed { background: #166534; color: #bbf7d0; }
+.status-failed { background: #991b1b; color: #fecaca; }
+.status-waiting, .status-pending { background: #854d0e; color: #fef08a; }
+.step-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -181,24 +186,26 @@
     }
 
     async function loadReqs() {
-      if (!selectedEpicId) return;
-      const reqs = await (await fetch(`/api/epics/${selectedEpicId}/requirements`)).json();
-      const el = document.getElementById('reqList');
-      el.innerHTML = reqs.length ? '' : '<p class="muted">Bu epikte henüz gereksinim yok.</p>';
-      reqs.forEach(r => {
-        const div = document.createElement('div');
-        div.className = 'item' + (r.id === selectedReqId ? ' active' : '');
-        div.innerHTML = `
-          <div onclick="selectReq(${r.id}, '${r.title.replace(/'/g, "\\'")}')">
-            <strong>${r.title}</strong>
-            <div class="muted">${r.acceptance_criteria || ''}</div>
-          </div>
-          <div class="actions">
-            <button class="danger" onclick="deleteReq(${r.id})">Sil</button>
-          </div>`;
-        el.appendChild(div);
-      });
-    }
+  if (!selectedEpicId) return;
+  const reqs = await (await fetch(`/api/epics/${selectedEpicId}/board`)).json();
+  const el = document.getElementById('reqList');
+  el.innerHTML = reqs.length ? '' : '<p class="muted">Bu epikte henüz gereksinim yok.</p>';
+  const label = { verified: 'DOĞRULANDI', failed: 'BAŞARISIZ', waiting: 'BEKLİYOR' };
+  reqs.forEach(r => {
+    const div = document.createElement('div');
+    div.className = 'item' + (r.id === selectedReqId ? ' active' : '');
+    div.innerHTML = `
+      <div onclick="selectReq(${r.id}, '${r.title.replace(/'/g, "\\'")}')">
+        <strong>${r.title}</strong>
+        <span class="status-badge status-${r.derived_status}">${label[r.derived_status] || 'BEKLİYOR'}</span>
+        <div class="muted">${r.acceptance_criteria || ''}</div>
+      </div>
+      <div class="actions">
+        <button class="danger" onclick="deleteReq(${r.id})">Sil</button>
+      </div>`;
+    el.appendChild(div);
+  });
+}
 
     async function addReq() {
       if (!selectedEpicId) return alert('Önce bir epik seç.');
@@ -225,26 +232,42 @@
     }
 
     async function loadTests() {
-      if (!selectedReqId) return;
-      const tests = await (await fetch(`/api/requirements/${selectedReqId}/tests`)).json();
-      const el = document.getElementById('testList');
-      el.innerHTML = tests.length ? '' : '<p class="muted">Bu gereksinime bağlı test yok.</p>';
-      tests.forEach(t => {
-        const stepsHtml = (t.steps || []).map(s => `<li>${s.instruction}</li>`).join('');
-        const div = document.createElement('div');
-        div.className = 'item';
-        div.innerHTML = `
-          <div>
-            <strong>${t.title}</strong>
-            <ol>${stepsHtml}</ol>
-          </div>
-          <div class="actions">
-            <button class="secondary" onclick="copyTest(${t.id})">Kopyala</button>
-            <button class="danger" onclick="deleteTest(${t.id})">Sil</button>
-          </div>`;
-        el.appendChild(div);
-      });
-    }
+  if (!selectedReqId) return;
+  const tests = await (await fetch(`/api/requirements/${selectedReqId}/tests`)).json();
+  const el = document.getElementById('testList');
+  el.innerHTML = tests.length ? '' : '<p class="muted">Bu gereksinime bağlı test yok.</p>';
+  tests.forEach(t => {
+    const stepsHtml = (t.steps || []).map(s => `
+      <li class="step-row">
+        <span>${s.instruction} <span class="status-badge status-${s.status}">${s.status}</span></span>
+        <span class="actions">
+          <button class="secondary" onclick="setStepStatus(${s.id}, 'passed')">✅</button>
+          <button class="danger" onclick="setStepStatus(${s.id}, 'failed')">❌</button>
+        </span>
+      </li>`).join('');
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML = `
+      <div style="width:100%">
+        <strong>${t.title}</strong>
+        <ol>${stepsHtml}</ol>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick="copyTest(${t.id})">Kopyala</button>
+        <button class="danger" onclick="deleteTest(${t.id})">Sil</button>
+      </div>`;
+    el.appendChild(div);
+  });
+}
+
+async function setStepStatus(stepId, status) {
+  await fetch('/api/steps/' + stepId, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status })
+  });
+  await loadTests();
+  await loadReqs();
+}
 
     async function addTest() {
       if (!selectedReqId) return alert('Önce bir gereksinim seç.');

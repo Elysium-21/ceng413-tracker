@@ -23,6 +23,8 @@ const pool = useDb
 
 const memory = { projects: [], epics: [], nextProjectId: 1, nextEpicId: 1 };
 
+const { deriveTestStatus, deriveRequirementStatus } = require('./logic');
+
 async function initDb() {
   if (!useDb) {
     console.log('DATABASE_URL yok: gecici bellek (in-memory) modunda calisiliyor.');
@@ -345,6 +347,66 @@ app.delete('/api/tests/:id', async (req, res) => {
     }
     await pool.query('DELETE FROM test_cases WHERE id = $1', [id]);
     res.status(204).end();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// --- 4. & 5. BLOK API: ADIM KOŞUMU VE CANLI DURUM (FR-14 – FR-24) ---
+app.patch('/api/steps/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const { status } = req.body;
+  if (!['pending', 'passed', 'failed'].includes(status)) {
+    return res.status(400).json({ error: 'Gecersiz durum.' });
+  }
+  try {
+    if (!useDb) {
+      const step = memory.testSteps.find(s => s.id === id);
+      if (!step) return res.status(404).json({ error: 'Adim bulunamadi.' });
+      step.status = status;
+      return res.json(step);
+    }
+    const { rows } = await pool.query(
+      'UPDATE test_steps SET status = $1 WHERE id = $2 RETURNING *',
+      [status, id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'Adim bulunamadi.' });
+    res.json(rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/epics/:epicId/board', async (req, res) => {
+  const epicId = Number(req.params.epicId);
+  try {
+    let reqs = [];
+    if (!useDb) {
+      reqs = memory.requirements.filter(r => r.epic_id === epicId).map(r => {
+        const tests = memory.testCases
+          .filter(t => t.requirement_id === r.id)
+          .map(t => {
+            const steps = memory.testSteps
+              .filter(s => s.test_case_id === t.id)
+              .sort((a, b) => a.step_order - b.step_order);
+            return { ...t, steps, derived_status: deriveTestStatus(steps) };
+          });
+        return { ...r, tests, derived_status: deriveRequirementStatus(tests) };
+      });
+    } else {
+      const { rows: reqRows } = await pool.query('SELECT * FROM requirements WHERE epic_id = $1 ORDER BY id DESC', [epicId]);
+      for (const r of reqRows) {
+        const { rows: testRows } = await pool.query('SELECT * FROM test_cases WHERE requirement_id = $1 ORDER BY id DESC', [r.id]);
+        for (const t of testRows) {
+          const { rows: stepRows } = await pool.query('SELECT * FROM test_steps WHERE test_case_id = $1 ORDER BY step_order ASC', [t.id]);
+          t.steps = stepRows;
+          t.derived_status = deriveTestStatus(stepRows);
+        }
+        r.tests = testRows;
+        r.derived_status = deriveRequirementStatus(testRows);
+        reqs.push(r);
+      }
+    }
+    res.json(reqs);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
