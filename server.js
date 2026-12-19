@@ -321,6 +321,106 @@ function parseDraftsJson(raw) {
     .filter(item => item.title && item.steps.length > 0);
 }
 
+function parseTestAdviceJson(raw) {
+  const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return {
+      step_checks: [],
+      suggestions: [],
+      failure_hint: cleaned,
+      recommended_test: null
+    };
+  }
+  const step_checks = Array.isArray(parsed.step_checks)
+    ? parsed.step_checks.slice(0, 12).map(x => ({
+        step_order: Number(x && x.step_order) || 0,
+        pass_when: cleanStr(x && x.pass_when),
+        fail_when: cleanStr(x && x.fail_when)
+      })).filter(x => x.pass_when || x.fail_when)
+    : [];
+  const suggestions = Array.isArray(parsed.suggestions)
+    ? parsed.suggestions.map(s => cleanStr(s)).filter(Boolean).slice(0, 6)
+    : [];
+  const failure_hint = cleanStr(parsed.failure_hint);
+  const rt = parsed.recommended_test;
+  const recommended_test = (rt && typeof rt === 'object' && cleanStr(rt.title) && Array.isArray(rt.steps))
+    ? {
+        title: cleanStr(rt.title),
+        steps: rt.steps.map(s => cleanStr(s)).filter(Boolean).slice(0, 8)
+      }
+    : null;
+  return {
+    step_checks,
+    suggestions,
+    failure_hint,
+    recommended_test: (recommended_test && recommended_test.steps.length) ? recommended_test : null
+  };
+}
+
+app.post('/api/ai/tests/:testId/suggest', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
+  const testId = parseId(req.params.testId);
+  const lang = req.body && req.body.lang === 'tr' ? 'tr' : 'en';
+  if (!testId) return res.status(400).json({ error: 'Invalid test ID.' });
+  try {
+    const projectId = await getProjectIdForTest(testId);
+    if (!projectId) return res.status(404).json({ error: 'Test case not found.' });
+    const ws = await getWorkspace(projectId);
+    if (!ws) return res.status(404).json({ error: 'Project not found.' });
+
+    let reqObj = null;
+    let testObj = null;
+    for (const r of ws.requirements) {
+      const found = r.tests.find(t => t.id === testId);
+      if (found) { reqObj = r; testObj = found; break; }
+    }
+    if (!reqObj || !testObj) return res.status(404).json({ error: 'Test case not found.' });
+
+    const stepsText = testObj.steps.length
+      ? testObj.steps.map(s => `#${s.step_order} [${s.status}] ${s.instruction}`).join('\n')
+      : 'No steps defined yet.';
+    const hasFailed = testObj.steps.some(s => s.status === 'failed');
+    const outLang = lang === 'tr' ? 'Turkish' : 'English';
+
+    const raw = await callLlm([
+      {
+        role: 'system',
+        content: `You are a practical QA coach. Never pretend you executed the app; instead help the human tester decide Pass/Fail and improve coverage. Return ONLY valid JSON (no markdown) in ${outLang}: {"step_checks":[{"step_order":1,"pass_when":"...","fail_when":"..."}],"suggestions":["..."],"failure_hint":"...","recommended_test":{"title":"...","steps":["...","..."]}}. Keep every text short and concrete. ${hasFailed ? 'At least one step failed, so explain likely root causes in failure_hint.' : 'If no step failed yet, leave failure_hint empty or give a 1-sentence reminder of what evidence to check.'}`
+      },
+      {
+        role: 'user',
+        content: `Project: ${ws.project.name}\nEpic: ${reqObj.epic_title}\nRequirement: ${reqObj.code} - ${reqObj.title}\nAcceptance Criteria: ${reqObj.acceptance_criteria || 'None'}\nTest Case: ${testObj.code} - ${testObj.title}\nSteps:\n${stepsText}`
+      }
+    ], { temperature: 0.3, maxTokens: 850 });
+
+    const advice = parseTestAdviceJson(raw);
+    await addLog(projectId, 'AI', 'TEST_ADVICE', `${testObj.code} (${reqObj.code})`, req.user);
+    res.json({ reqId: reqObj.id, reqCode: reqObj.code, testCode: testObj.code, advice });
+  } catch (err) {
+    if (err.code === 'AI_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        code: 'AI_NOT_CONFIGURED'
+      });
+    }
+    console.error('AI test advice error:', err.message);
+    res.status(err.status || 502).json({ error: err.message || 'AI suggestion failed.' });
+  }
+});
+
 // --- DB INIT & MIGRATIONS ---
 async function initDb() {
   if (!useDb) {

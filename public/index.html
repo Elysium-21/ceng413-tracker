@@ -258,7 +258,15 @@
         remove: 'Remove',
         stepsCount: 'step(s)',
         reqCount: 'req(s)',
-        savedDraft: 'Draft saved as test case!'
+        savedDraft: 'Draft saved as test case!',
+        aiSuggest: 'AI Suggestions',
+        aiSuggestTitle: 'AI QA Coach',
+        aiStepGuide: 'Pass / Fail decision guide',
+        aiPassWhen: 'Pass when',
+        aiFailWhen: 'Fail when',
+        aiEdgeSuggestions: 'Improvement & edge-case suggestions',
+        aiFailureHint: 'Possible root cause / check hint',
+        aiRecommendedTest: 'Suggested follow-up test case'
       },
       tr: {
         appName: 'Sprint-Check',
@@ -393,7 +401,15 @@
         remove: 'Çıkar',
         stepsCount: 'adım',
         reqCount: 'gereksinim',
-        savedDraft: 'Taslak test senaryosu olarak kaydedildi!'
+        savedDraft: 'Taslak test senaryosu olarak kaydedildi!',
+        aiSuggest: 'AI Öneri',
+        aiSuggestTitle: 'AI Test Koçu',
+        aiStepGuide: 'Geçti / Kaldı karar rehberi',
+        aiPassWhen: 'Geçti say:',
+        aiFailWhen: 'Kaldı say:',
+        aiEdgeSuggestions: 'İyileştirme ve kenar durum önerileri',
+        aiFailureHint: 'Olası hata nedeni / kontrol ipucu',
+        aiRecommendedTest: 'Önerilen ek test senaryosu'
       }
     };
 
@@ -859,7 +875,10 @@
         <div class="card">
           <div class="card-header">
             <h2>${esc(t('testsTitle'))}</h2>
-            ${requirements.length ? `<button class="primary" data-action="toggle-form" data-form="test">${esc(t('newTest'))}</button>` : ''}
+            <div class="row-actions">
+              ${requirements.length ? `<button data-action="ai-draft-tests" data-id="${state.selectedReqForTest || requirements[0].id}">${esc(t('aiDraftTests'))}</button>` : ''}
+              ${requirements.length ? `<button class="primary" data-action="toggle-form" data-form="test">${esc(t('newTest'))}</button>` : ''}
+            </div>
           </div>
           ${!requirements.length ? `<p class="muted">${esc(t('selectReqFirst'))} <button class="sm primary" data-action="goto-step" data-tab="requirements">${esc(t('stepReq'))}</button></p>` : `
             ${(state.showTestForm || showGuide) ? `
@@ -883,6 +902,7 @@
                     <div class="muted">${esc(tc.req_code)} · ${esc(tc.req_title)} · ${tc.steps.length} ${esc(t('stepsCount'))}${tc.created_by ? ` · ${esc(t('by'))} ${esc(tc.created_by)}` : ''} · <span class="badge ${esc(tc.req_status)}">${esc(badgeLabel(tc.req_status))}</span></div>
                   </div>
                   <div class="row-actions">
+                    <button class="sm" data-action="ai-test-suggest" data-id="${tc.id}">${esc(t('aiSuggest'))}</button>
                     <button class="sm" data-action="copy-test" data-id="${tc.id}">${esc(t('copy'))}</button>
                     <button class="sm primary" data-action="reset-test" data-id="${tc.id}">${esc(t('runReset'))}</button>
                     <button class="sm danger" data-action="delete-test" data-id="${tc.id}">${esc(t('delete'))}</button>
@@ -1173,6 +1193,56 @@
           </div>
         `;
       }
+      if (m.type === 'ai-advice') {
+        const a = m.advice || {};
+        const stepChecks = Array.isArray(a.step_checks) ? a.step_checks : [];
+        const suggestions = Array.isArray(a.suggestions) ? a.suggestions : [];
+        return `
+          <div class="modal-backdrop">
+            <div class="modal wide">
+              <h3 style="margin:0">${esc(t('aiSuggestTitle'))} · ${esc(m.testCode)}</h3>
+              ${stepChecks.length ? `
+                <div class="draft-card">
+                  <strong>${esc(t('aiStepGuide'))}</strong>
+                  <div style="display:grid;gap:8px;margin-top:8px;font-size:13px">
+                    ${stepChecks.map(sc => `
+                      <div>
+                        <strong>#${esc(sc.step_order)}</strong>
+                        ${sc.pass_when ? `<div><span class="badge passed">${esc(t('aiPassWhen'))}</span> ${esc(sc.pass_when)}</div>` : ''}
+                        ${sc.fail_when ? `<div style="margin-top:4px"><span class="badge failed">${esc(t('aiFailWhen'))}</span> ${esc(sc.fail_when)}</div>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${suggestions.length ? `
+                <div class="draft-card">
+                  <strong>${esc(t('aiEdgeSuggestions'))}</strong>
+                  <ul style="margin:8px 0 0;padding-left:18px;font-size:13px">
+                    ${suggestions.map(s => `<li>${esc(s)}</li>`).join('')}
+                  </ul>
+                </div>
+              ` : ''}
+              ${a.failure_hint ? `
+                <div class="draft-card">
+                  <strong>${esc(t('aiFailureHint'))}</strong>
+                  <div style="margin-top:6px;font-size:13px;white-space:pre-wrap">${esc(a.failure_hint)}</div>
+                </div>
+              ` : ''}
+              ${a.recommended_test ? `
+                <div class="draft-card">
+                  <strong>${esc(t('aiRecommendedTest'))}: ${esc(a.recommended_test.title)}</strong>
+                  <ol>${a.recommended_test.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+                  <button type="button" class="sm primary" data-action="accept-advice-test">${esc(t('acceptSave'))}</button>
+                </div>
+              ` : ''}
+              <div class="row-actions" style="justify-content:flex-end">
+                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
       return '';
     }
 
@@ -1374,6 +1444,38 @@
             }
             render();
           }
+        } else if (action === 'ai-test-suggest') {
+          state.modal = { type: 'ai-loading', title: t('aiSuggest') };
+          render();
+          try {
+            const res = await api(`/api/ai/tests/${id}/suggest`, {
+              method: 'POST', body: JSON.stringify({ lang: state.lang })
+            });
+            state.modal = {
+              type: 'ai-advice',
+              reqId: res.reqId,
+              testCode: res.testCode,
+              advice: res.advice
+            };
+            await refresh();
+          } catch (err) {
+            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
+              state.modal = { type: 'ai-not-configured' };
+            } else {
+              state.modal = null;
+              notify(err.message);
+            }
+            render();
+          }
+        } else if (action === 'accept-advice-test' && state.modal && state.modal.type === 'ai-advice' && state.modal.advice && state.modal.advice.recommended_test) {
+          const rt = state.modal.advice.recommended_test;
+          await api(`/api/requirements/${state.modal.reqId}/tests`, {
+            method: 'POST',
+            body: JSON.stringify({ title: rt.title, steps: rt.steps, source: 'AI_ACCEPTED' })
+          });
+          state.modal.advice.recommended_test = null;
+          notify(t('savedDraft'));
+          await refresh();
         }
       } catch (err) {
         notify(err.message);
