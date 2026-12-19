@@ -232,11 +232,19 @@ function requireRole(...allowed) {
   };
 }
 
-// --- AI GATEWAY HELPERS (VibeHub VK_LLM_API_KEY / VK_LLM_BASE_URL) ---
+// --- AI HELPERS (CUSTOM_LLM_* priority, fallback to VibeHub VK_LLM_*) ---
 function getLlmConfig() {
-  const apiKey = cleanStr(process.env.VK_LLM_API_KEY);
-  const rawBase = cleanStr(process.env.VK_LLM_BASE_URL);
-  const model = cleanStr(process.env.VK_LLM_MODEL) || 'gpt-4o-mini';
+  const customKey = cleanStr(process.env.CUSTOM_LLM_API_KEY);
+  const customBase = cleanStr(process.env.CUSTOM_LLM_BASE_URL);
+  const customModel = cleanStr(process.env.CUSTOM_LLM_MODEL);
+
+  const hasCustom = Boolean(customKey && customBase);
+  const apiKey = hasCustom ? customKey : cleanStr(process.env.VK_LLM_API_KEY);
+  const rawBase = hasCustom ? customBase : cleanStr(process.env.VK_LLM_BASE_URL);
+  const envModel = hasCustom ? customModel : cleanStr(process.env.VK_LLM_MODEL);
+  const model = envModel || 'gpt-4o-mini';
+  const source = hasCustom ? 'CUSTOM_LLM' : 'VK_LLM';
+
   if (!apiKey || !rawBase) return null;
   let endpoint;
   try {
@@ -245,7 +253,7 @@ function getLlmConfig() {
     const trimmed = parsed.pathname.replace(/\/+$/, '');
     if (trimmed.endsWith('/chat/completions')) {
       parsed.pathname = trimmed;
-    } else if (trimmed.endsWith('/v1')) {
+    } else if (trimmed.endsWith('/v1') || trimmed.endsWith('/openai')) {
       parsed.pathname = `${trimmed}/chat/completions`;
     } else {
       parsed.pathname = `${trimmed}/v1/chat/completions`;
@@ -254,7 +262,7 @@ function getLlmConfig() {
   } catch {
     return null;
   }
-  return { apiKey, endpoint, model };
+  return { apiKey, endpoint, model, modelFromEnv: Boolean(envModel), source };
 }
 
 function redactKey(text, apiKey) {
@@ -288,14 +296,14 @@ async function callLlm(messages, { temperature = 0.3, maxTokens = 700 } = {}) {
     });
   } catch (fetchErr) {
     const causeMsg = fetchErr && fetchErr.cause && fetchErr.cause.message ? ` (${fetchErr.cause.message})` : '';
-    const err = new Error(`AI Gateway connection failed [${cfg.endpoint}]: ${redactKey(fetchErr.message + causeMsg, cfg.apiKey)}`);
+    const err = new Error(`AI (${cfg.source}) connection failed [${cfg.endpoint}]: ${redactKey(fetchErr.message + causeMsg, cfg.apiKey)}`);
     err.status = 424;
     throw err;
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     const safeText = redactKey(text, cfg.apiKey).slice(0, 300);
-    const err = new Error(`AI Gateway returned ${res.status} (model=${cfg.model}, endpoint=${cfg.endpoint})${safeText ? ': ' + safeText : ''}`);
+    const err = new Error(`AI (${cfg.source}) returned ${res.status} (model=${cfg.model}, endpoint=${cfg.endpoint})${safeText ? ': ' + safeText : ''}`);
     err.status = 424;
     throw err;
   }
@@ -305,13 +313,13 @@ async function callLlm(messages, { temperature = 0.3, maxTokens = 700 } = {}) {
     json = JSON.parse(rawText);
   } catch {
     const safeText = redactKey(rawText, cfg.apiKey).slice(0, 250);
-    const err = new Error(`AI Gateway returned non-JSON response (model=${cfg.model}): ${safeText}`);
+    const err = new Error(`AI (${cfg.source}) returned non-JSON response (model=${cfg.model}): ${safeText}`);
     err.status = 424;
     throw err;
   }
   const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (!content || typeof content !== 'string') {
-    const err = new Error(`AI Gateway returned an empty response (model=${cfg.model}).`);
+    const err = new Error(`AI (${cfg.source}) returned an empty response (model=${cfg.model}).`);
     err.status = 424;
     throw err;
   }
@@ -1547,7 +1555,7 @@ app.post('/api/ai/requirements/:reqId/draft-tests', requireAuth, requireRole('PM
   } catch (err) {
     if (err.code === 'AI_NOT_CONFIGURED') {
       return res.status(503).json({
-        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        error: 'AI is not configured. Set CUSTOM_LLM_API_KEY and CUSTOM_LLM_BASE_URL in VibeHub Config (or enable VibeHub AI Gateway).',
         code: 'AI_NOT_CONFIGURED'
       });
     }
@@ -1597,7 +1605,7 @@ app.post('/api/ai/tests/:testId/suggest', requireAuth, requireRole('PM', 'BA', '
   } catch (err) {
     if (err.code === 'AI_NOT_CONFIGURED') {
       return res.status(503).json({
-        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        error: 'AI is not configured. Set CUSTOM_LLM_API_KEY and CUSTOM_LLM_BASE_URL in VibeHub Config (or enable VibeHub AI Gateway).',
         code: 'AI_NOT_CONFIGURED'
       });
     }
@@ -1649,7 +1657,7 @@ app.post('/api/ai/sprints/:sprintId/summary', requireAuth, requireRole('PM', 'BA
   } catch (err) {
     if (err.code === 'AI_NOT_CONFIGURED') {
       return res.status(503).json({
-        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        error: 'AI is not configured. Set CUSTOM_LLM_API_KEY and CUSTOM_LLM_BASE_URL in VibeHub Config (or enable VibeHub AI Gateway).',
         code: 'AI_NOT_CONFIGURED'
       });
     }
@@ -1662,10 +1670,17 @@ app.post('/api/ai/sprints/:sprintId/summary', requireAuth, requireRole('PM', 'BA
 app.get('/api/ai/check', requireAuth, requireRole('PM'), async (req, res) => {
   const cfg = getLlmConfig();
   const envNames = Object.keys(process.env)
-    .filter(k => /^(VK_|LLM_|OPENAI_|AI_|ANTHROPIC_|GEMINI_)/i.test(k))
+    .filter(k => /^(CUSTOM_LLM_|VK_|LLM_|OPENAI_|AI_|ANTHROPIC_|GEMINI_)/i.test(k))
     .sort();
   if (!cfg) {
-    return res.json({ configured: false, envNames });
+    return res.json({
+      configured: false,
+      envNames,
+      hasCustomKey: Boolean(cleanStr(process.env.CUSTOM_LLM_API_KEY)),
+      hasCustomBase: Boolean(cleanStr(process.env.CUSTOM_LLM_BASE_URL)),
+      hasVkKey: Boolean(cleanStr(process.env.VK_LLM_API_KEY)),
+      hasVkBase: Boolean(cleanStr(process.env.VK_LLM_BASE_URL))
+    });
   }
   const u = new URL(cfg.endpoint);
   u.pathname = u.pathname.replace(/\/chat\/completions$/, '/models');
@@ -1698,11 +1713,12 @@ app.get('/api/ai/check', requireAuth, requireRole('PM'), async (req, res) => {
   }
   res.json({
     configured: true,
+    source: cfg.source,
     envNames,
     resolvedEndpoint: cfg.endpoint,
     modelsUrl,
     configuredModel: cfg.model,
-    modelFromEnv: Boolean(cleanStr(process.env.VK_LLM_MODEL)),
+    modelFromEnv: cfg.modelFromEnv,
     modelsStatus,
     models,
     modelsError
