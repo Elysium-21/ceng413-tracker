@@ -1,15 +1,19 @@
 const express = require('express');
 const { Pool } = require('pg');
 const path = require('path');
+const crypto = require('crypto');
 const { deriveTestStatus, deriveRequirementStatus } = require('./logic');
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
 const PORT = process.env.PORT || 8080;
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Health checks (VibeHub)
+// Health checks (public, outside auth for VibeHub probes)
 app.get('/healthz', (req, res) => res.status(200).send('OK'));
 app.get('/readyz', (req, res) => res.status(200).send('OK'));
 
@@ -25,8 +29,15 @@ const pool = useDb
 const VALID_PRIORITIES = ['High', 'Medium', 'Low'];
 const VALID_SPRINT_STATUSES = ['planned', 'active', 'completed'];
 const VALID_STEP_STATUSES = ['pending', 'passed', 'failed'];
+const VALID_ROLES = ['PM', 'BA', 'QA'];
+
+const SESSION_COOKIE = 'sc_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const memory = {
+  users: [],
+  sessions: new Map(),
   projects: [],
   epics: [],
   requirements: [],
@@ -35,7 +46,7 @@ const memory = {
   sprints: [],
   sprintRequirements: [],
   auditLogs: [],
-  nextIds: { project: 1, epic: 1, req: 1, test: 1, step: 1, sprint: 1, log: 1 }
+  nextIds: { user: 1, project: 1, epic: 1, req: 1, test: 1, step: 1, sprint: 1, log: 1 }
 };
 
 function parseId(value) {
@@ -51,17 +62,292 @@ function fmtCode(prefix, num) {
   return `${prefix}-${String(num).padStart(3, '0')}`;
 }
 
+function actorLabel(user) {
+  if (!user) return '';
+  return `${user.name} (${user.role})`;
+}
+
+// --- PASSWORD & SESSION HELPERS ---
+function hashPassword(secret) {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    crypto.scrypt(secret, salt, 64, (err, derivedKey) => {
+      if (err) return reject(err);
+      resolve(`${salt}:${derivedKey.toString('hex')}`);
+    });
+  });
+}
+
+function verifyPassword(secret, storedHash) {
+  return new Promise((resolve, reject) => {
+    if (typeof secret !== 'string' || typeof storedHash !== 'string' || !storedHash.includes(':')) {
+      return resolve(false);
+    }
+    const [salt, keyHex] = storedHash.split(':');
+    if (!salt || !keyHex) return resolve(false);
+    const expected = Buffer.from(keyHex, 'hex');
+    if (!expected.length) return resolve(false);
+    crypto.scrypt(secret, salt, expected.length, (err, derivedKey) => {
+      if (err) return reject(err);
+      if (expected.length !== derivedKey.length) return resolve(false);
+      resolve(crypto.timingSafeEqual(expected, derivedKey));
+    });
+  });
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function parseCookies(header) {
+  const out = {};
+  if (!header || typeof header !== 'string') return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return Boolean(req.secure || proto === 'https');
+}
+
+function setSessionCookie(req, res, token) {
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAge}`
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [
+    `${SESSION_COOKIE}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function publicUser(u) {
+  return { id: u.id, name: u.name, email: u.email, role: u.role };
+}
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashToken(token);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  if (!useDb) {
+    memory.sessions.set(tokenHash, { userId, expiresAt: expiresAt.getTime() });
+  } else {
+    await pool.query(
+      'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)',
+      [tokenHash, userId, expiresAt.toISOString()]
+    );
+  }
+  return token;
+}
+
+async function deleteSession(token) {
+  if (!token) return;
+  const tokenHash = hashToken(token);
+  if (!useDb) {
+    memory.sessions.delete(tokenHash);
+    return;
+  }
+  await pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
+}
+
+async function getSessionUser(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return null;
+  const tokenHash = hashToken(token);
+
+  if (!useDb) {
+    const sess = memory.sessions.get(tokenHash);
+    if (!sess) return null;
+    if (sess.expiresAt <= Date.now()) {
+      memory.sessions.delete(tokenHash);
+      return null;
+    }
+    const u = memory.users.find(x => x.id === sess.userId);
+    return u ? publicUser(u) : null;
+  }
+
+  const { rows } = await pool.query(
+    `SELECT u.id, u.name, u.email, u.role, s.expires_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = $1`,
+    [tokenHash]
+  );
+  if (!rows.length) return null;
+  if (new Date(rows[0].expires_at).getTime() <= Date.now()) {
+    await pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
+    return null;
+  }
+  return publicUser(rows[0]);
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    const user = await getSessionUser(req);
+    if (!user) return res.status(401).json({ error: 'Authentication required.' });
+    req.user = user;
+    next();
+  } catch (err) {
+    console.error('Auth middleware error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+}
+
+function requireRole(...allowed) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Authentication required.' });
+    if (!allowed.includes(req.user.role)) {
+      return res.status(403).json({
+        error: `Forbidden: ${req.user.role} role cannot perform this action. Allowed: ${allowed.join(', ')}.`
+      });
+    }
+    next();
+  };
+}
+
+// --- AI GATEWAY HELPERS (VibeHub VK_LLM_API_KEY / VK_LLM_BASE_URL) ---
+function getLlmConfig() {
+  const apiKey = cleanStr(process.env.VK_LLM_API_KEY);
+  const rawBase = cleanStr(process.env.VK_LLM_BASE_URL);
+  const model = cleanStr(process.env.VK_LLM_MODEL) || 'gpt-4o-mini';
+  if (!apiKey || !rawBase) return null;
+  let endpoint;
+  try {
+    const parsed = new URL(rawBase);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const trimmed = parsed.pathname.replace(/\/+$/, '');
+    if (trimmed.endsWith('/chat/completions')) {
+      parsed.pathname = trimmed;
+    } else if (trimmed.endsWith('/v1')) {
+      parsed.pathname = `${trimmed}/chat/completions`;
+    } else {
+      parsed.pathname = `${trimmed}/v1/chat/completions`;
+    }
+    endpoint = parsed.toString();
+  } catch {
+    return null;
+  }
+  return { apiKey, endpoint, model };
+}
+
+async function callLlm(messages, { temperature = 0.3, maxTokens = 700 } = {}) {
+  const cfg = getLlmConfig();
+  if (!cfg) {
+    const err = new Error('AI is not configured.');
+    err.status = 503;
+    err.code = 'AI_NOT_CONFIGURED';
+    throw err;
+  }
+  const res = await fetch(cfg.endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages,
+      temperature,
+      max_tokens: maxTokens
+    }),
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    const err = new Error(`AI Gateway returned ${res.status}${text ? ': ' + text.slice(0, 140) : ''}`);
+    err.status = 502;
+    throw err;
+  }
+  const json = await res.json();
+  const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+  if (!content || typeof content !== 'string') {
+    const err = new Error('AI Gateway returned an empty response.');
+    err.status = 502;
+    throw err;
+  }
+  return content.trim();
+}
+
+function parseDraftsJson(raw) {
+  const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      parsed = JSON.parse(cleaned.slice(start, end + 1));
+    } else {
+      throw new Error('Could not parse AI JSON response.');
+    }
+  }
+  const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.drafts) ? parsed.drafts : []);
+  return list
+    .slice(0, 5)
+    .map(item => ({
+      title: cleanStr(item && item.title),
+      steps: Array.isArray(item && item.steps)
+        ? item.steps.map(s => cleanStr(s)).filter(Boolean).slice(0, 10)
+        : []
+    }))
+    .filter(item => item.title && item.steps.length > 0);
+}
+
+// --- DB INIT & MIGRATIONS ---
 async function initDb() {
   if (!useDb) {
     console.log('DATABASE_URL not set: running in in-memory mode.');
     return;
   }
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL DEFAULT 'PM',
+      password_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS projects (
       id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
       description TEXT DEFAULT '',
       archived BOOLEAN DEFAULT FALSE,
+      created_by TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS epics (
@@ -70,6 +356,7 @@ async function initDb() {
       title TEXT NOT NULL,
       priority TEXT NOT NULL DEFAULT 'Medium',
       description TEXT DEFAULT '',
+      created_by TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS requirements (
@@ -77,12 +364,14 @@ async function initDb() {
       epic_id INTEGER REFERENCES epics(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       acceptance_criteria TEXT DEFAULT '',
+      created_by TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS test_cases (
       id SERIAL PRIMARY KEY,
       requirement_id INTEGER REFERENCES requirements(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
+      created_by TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS test_steps (
@@ -97,6 +386,7 @@ async function initDb() {
       project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'planned',
+      created_by TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
     CREATE TABLE IF NOT EXISTS sprint_requirements (
@@ -110,14 +400,28 @@ async function initDb() {
       entity TEXT NOT NULL,
       action TEXT NOT NULL,
       message TEXT NOT NULL,
+      actor_name TEXT DEFAULT '',
+      actor_role TEXT DEFAULT '',
+      actor_email TEXT DEFAULT '',
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+    ALTER TABLE epics ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+    ALTER TABLE requirements ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+    ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+    ALTER TABLE sprints ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_name TEXT DEFAULT '';
+    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_role TEXT DEFAULT '';
+    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_email TEXT DEFAULT '';
   `);
   console.log('PostgreSQL tables ready.');
 }
 
-async function addLog(projectId, entity, action, message) {
+async function addLog(projectId, entity, action, message, user) {
   if (!projectId) return;
+  const actor_name = user ? user.name : '';
+  const actor_role = user ? user.role : '';
+  const actor_email = user ? user.email : '';
   if (!useDb) {
     memory.auditLogs.unshift({
       id: memory.nextIds.log++,
@@ -125,14 +429,18 @@ async function addLog(projectId, entity, action, message) {
       entity,
       action,
       message,
+      actor_name,
+      actor_role,
+      actor_email,
       created_at: new Date().toISOString()
     });
     if (memory.auditLogs.length > 300) memory.auditLogs.length = 300;
     return;
   }
   await pool.query(
-    'INSERT INTO audit_logs (project_id, entity, action, message) VALUES ($1, $2, $3, $4)',
-    [projectId, entity, action, message]
+    `INSERT INTO audit_logs (project_id, entity, action, message, actor_name, actor_role, actor_email)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [projectId, entity, action, message, actor_name, actor_role, actor_email]
   );
 }
 
@@ -334,13 +642,120 @@ async function getWorkspace(projectId) {
   };
 }
 
-// --- STATUS ---
+// --- PUBLIC STATUS ---
 app.get('/api/status', (req, res) => {
-  res.json({ database: useDb ? 'PostgreSQL' : 'In-Memory' });
+  res.json({
+    database: useDb ? 'PostgreSQL' : 'In-Memory',
+    aiConfigured: Boolean(getLlmConfig())
+  });
+});
+
+// --- AUTH ROUTES ---
+app.get('/api/auth/me', async (req, res) => {
+  try {
+    const user = await getSessionUser(req);
+    res.json({ user });
+  } catch (err) {
+    console.error('auth/me error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+app.post('/api/auth/register', async (req, res) => {
+  const name = cleanStr(req.body.name);
+  const email = cleanStr(req.body.email).toLowerCase();
+  const rawSecret = typeof req.body.password === 'string' ? req.body.password : '';
+  const role = VALID_ROLES.includes(req.body.role) ? req.body.role : 'PM';
+
+  if (!name || name.length < 2) {
+    return res.status(400).json({ error: 'Full name is required (min 2 chars).' });
+  }
+  if (!EMAIL_RE.test(email)) {
+    return res.status(400).json({ error: 'A valid email address is required.' });
+  }
+  if (rawSecret.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+
+  try {
+    const passwordHash = await hashPassword(rawSecret);
+    let user;
+    if (!useDb) {
+      if (memory.users.some(u => u.email === email)) {
+        return res.status(409).json({ error: 'An account with this email already exists.' });
+      }
+      user = {
+        id: memory.nextIds.user++,
+        name,
+        email,
+        role,
+        password_hash: passwordHash,
+        created_at: new Date().toISOString()
+      };
+      memory.users.push(user);
+    } else {
+      const { rows } = await pool.query(
+        'INSERT INTO users (name, email, role, password_hash) VALUES ($1, $2, $3, $4) RETURNING id, name, email, role',
+        [name, email, role, passwordHash]
+      );
+      user = rows[0];
+    }
+
+    const token = await createSession(user.id);
+    setSessionCookie(req, res, token);
+    res.status(201).json({ user: publicUser(user) });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+    console.error('Register error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const email = cleanStr(req.body.email).toLowerCase();
+  const rawSecret = typeof req.body.password === 'string' ? req.body.password : '';
+  if (!email || !rawSecret) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  try {
+    let record;
+    if (!useDb) {
+      record = memory.users.find(u => u.email === email);
+    } else {
+      const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+      record = rows[0];
+    }
+    if (!record) return res.status(401).json({ error: 'Invalid email or password.' });
+
+    const valid = await verifyPassword(rawSecret, record.password_hash);
+    if (!valid) return res.status(401).json({ error: 'Invalid email or password.' });
+
+    const token = await createSession(record.id);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(record) });
+  } catch (err) {
+    console.error('Login error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    await deleteSession(cookies[SESSION_COOKIE]);
+    clearSessionCookie(req, res);
+    res.status(204).end();
+  } catch (err) {
+    console.error('Logout error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
 });
 
 // --- WORKSPACE ---
-app.get('/api/projects/:projectId/workspace', async (req, res) => {
+app.get('/api/projects/:projectId/workspace', requireAuth, async (req, res) => {
   const projectId = parseId(req.params.projectId);
   if (!projectId) return res.status(400).json({ error: 'Invalid project ID.' });
   try {
@@ -348,12 +763,13 @@ app.get('/api/projects/:projectId/workspace', async (req, res) => {
     if (!ws) return res.status(404).json({ error: 'Project not found.' });
     res.json(ws);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Workspace error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- PROJECTS (FR-01 – FR-03) ---
-app.get('/api/projects', async (req, res) => {
+// --- PROJECTS ---
+app.get('/api/projects', requireAuth, async (req, res) => {
   try {
     if (!useDb) {
       const sorted = [...memory.projects].sort((a, b) => (Number(a.archived) - Number(b.archived)) || (b.id - a.id));
@@ -362,45 +778,58 @@ app.get('/api/projects', async (req, res) => {
     const { rows } = await pool.query('SELECT * FROM projects ORDER BY archived ASC, id DESC');
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('List projects error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.post('/api/projects', async (req, res) => {
+app.post('/api/projects', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const name = cleanStr(req.body.name);
   const description = cleanStr(req.body.description);
   if (!name) return res.status(400).json({ error: 'Project name is required.' });
   try {
     let project;
+    const creator = actorLabel(req.user);
     if (!useDb) {
       project = {
         id: memory.nextIds.project++,
         name,
         description,
         archived: false,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.projects.unshift(project);
     } else {
       const { rows } = await pool.query(
-        'INSERT INTO projects (name, description) VALUES ($1, $2) RETURNING *',
-        [name, description]
+        'INSERT INTO projects (name, description, created_by) VALUES ($1, $2, $3) RETURNING *',
+        [name, description, creator]
       );
       project = rows[0];
     }
-    await addLog(project.id, 'PROJECT', 'CREATED', project.name);
+    await addLog(project.id, 'PROJECT', 'CREATED', project.name, req.user);
     res.status(201).json(project);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Create project error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.put('/api/projects/:id', async (req, res) => {
+app.put('/api/projects/:id', requireAuth, async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid project ID.' });
+
   const hasName = req.body.name !== undefined;
   const hasDesc = req.body.description !== undefined;
   const hasArchived = req.body.archived !== undefined;
+
+  if (hasArchived && req.user.role !== 'PM') {
+    return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot archive or restore projects. Allowed: PM.` });
+  }
+  if ((hasName || hasDesc) && !['PM', 'BA'].includes(req.user.role)) {
+    return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot edit projects. Allowed: PM, BA.` });
+  }
+
   const name = hasName ? cleanStr(req.body.name) : null;
   if (hasName && !name) return res.status(400).json({ error: 'Project name cannot be empty.' });
   const description = hasDesc ? cleanStr(req.body.description) : null;
@@ -426,15 +855,22 @@ app.put('/api/projects/:id', async (req, res) => {
       if (!rows.length) return res.status(404).json({ error: 'Project not found.' });
       project = rows[0];
     }
-    await addLog(project.id, 'PROJECT', hasArchived ? (archived ? 'ARCHIVED' : 'RESTORED') : 'UPDATED', project.name);
+    await addLog(
+      project.id,
+      'PROJECT',
+      hasArchived ? (archived ? 'ARCHIVED' : 'RESTORED') : 'UPDATED',
+      project.name,
+      req.user
+    );
     res.json(project);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Update project error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- EPICS (FR-04) ---
-app.post('/api/projects/:projectId/epics', async (req, res) => {
+// --- EPICS ---
+app.post('/api/projects/:projectId/epics', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
   const title = cleanStr(req.body.title);
   const description = cleanStr(req.body.description);
@@ -442,6 +878,7 @@ app.post('/api/projects/:projectId/epics', async (req, res) => {
   if (!projectId || !title) return res.status(400).json({ error: 'Epic title is required.' });
   try {
     let epic;
+    const creator = actorLabel(req.user);
     if (!useDb) {
       epic = {
         id: memory.nextIds.epic++,
@@ -449,24 +886,26 @@ app.post('/api/projects/:projectId/epics', async (req, res) => {
         title,
         priority,
         description,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.epics.push(epic);
     } else {
       const { rows } = await pool.query(
-        'INSERT INTO epics (project_id, title, priority, description) VALUES ($1, $2, $3, $4) RETURNING *',
-        [projectId, title, priority, description]
+        'INSERT INTO epics (project_id, title, priority, description, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [projectId, title, priority, description, creator]
       );
       epic = rows[0];
     }
-    await addLog(projectId, 'EPIC', 'CREATED', `${epic.title} (${epic.priority})`);
+    await addLog(projectId, 'EPIC', 'CREATED', `${epic.title} (${epic.priority})`, req.user);
     res.status(201).json(epic);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Create epic error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.put('/api/epics/:id', async (req, res) => {
+app.put('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid epic ID.' });
   const hasTitle = req.body.title !== undefined;
@@ -497,14 +936,15 @@ app.put('/api/epics/:id', async (req, res) => {
       if (!rows.length) return res.status(404).json({ error: 'Epic not found.' });
       epic = rows[0];
     }
-    await addLog(epic.project_id, 'EPIC', 'UPDATED', `${epic.title} (${epic.priority})`);
+    await addLog(epic.project_id, 'EPIC', 'UPDATED', `${epic.title} (${epic.priority})`, req.user);
     res.json(epic);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Update epic error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.delete('/api/epics/:id', async (req, res) => {
+app.delete('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid epic ID.' });
   try {
@@ -518,20 +958,21 @@ app.delete('/api/epics/:id', async (req, res) => {
       memory.sprintRequirements = memory.sprintRequirements.filter(sr => !removedReqIds.has(sr.requirement_id));
       memory.requirements = memory.requirements.filter(r => r.epic_id !== id);
       memory.epics = memory.epics.filter(e => e.id !== id);
-      await addLog(epic.project_id, 'EPIC', 'DELETED', epic.title);
+      await addLog(epic.project_id, 'EPIC', 'DELETED', epic.title, req.user);
       return res.status(204).end();
     }
     const { rows } = await pool.query('DELETE FROM epics WHERE id = $1 RETURNING project_id, title', [id]);
     if (!rows.length) return res.status(404).json({ error: 'Epic not found.' });
-    await addLog(rows[0].project_id, 'EPIC', 'DELETED', rows[0].title);
+    await addLog(rows[0].project_id, 'EPIC', 'DELETED', rows[0].title, req.user);
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete epic error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- REQUIREMENTS (FR-05 – FR-08) ---
-app.post('/api/epics/:epicId/requirements', async (req, res) => {
+// --- REQUIREMENTS ---
+app.post('/api/epics/:epicId/requirements', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const epicId = parseId(req.params.epicId);
   const title = cleanStr(req.body.title);
   const acceptance_criteria = cleanStr(req.body.acceptance_criteria);
@@ -540,30 +981,33 @@ app.post('/api/epics/:epicId/requirements', async (req, res) => {
     const projectId = await getProjectIdForEpic(epicId);
     if (!projectId) return res.status(404).json({ error: 'Epic not found.' });
     let requirement;
+    const creator = actorLabel(req.user);
     if (!useDb) {
       requirement = {
         id: memory.nextIds.req++,
         epic_id: epicId,
         title,
         acceptance_criteria,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.requirements.push(requirement);
     } else {
       const { rows } = await pool.query(
-        'INSERT INTO requirements (epic_id, title, acceptance_criteria) VALUES ($1, $2, $3) RETURNING *',
-        [epicId, title, acceptance_criteria]
+        'INSERT INTO requirements (epic_id, title, acceptance_criteria, created_by) VALUES ($1, $2, $3, $4) RETURNING *',
+        [epicId, title, acceptance_criteria, creator]
       );
       requirement = rows[0];
     }
-    await addLog(projectId, 'REQUIREMENT', 'CREATED', requirement.title);
+    await addLog(projectId, 'REQUIREMENT', 'CREATED', requirement.title, req.user);
     res.status(201).json(requirement);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Create requirement error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.put('/api/requirements/:id', async (req, res) => {
+app.put('/api/requirements/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid requirement ID.' });
   const hasTitle = req.body.title !== undefined;
@@ -595,14 +1039,15 @@ app.put('/api/requirements/:id', async (req, res) => {
       requirement = rows[0];
     }
     const projectId = await getProjectIdForEpic(requirement.epic_id);
-    await addLog(projectId, 'REQUIREMENT', 'UPDATED', requirement.title);
+    await addLog(projectId, 'REQUIREMENT', 'UPDATED', requirement.title, req.user);
     res.json(requirement);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Update requirement error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.delete('/api/requirements/:id', async (req, res) => {
+app.delete('/api/requirements/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid requirement ID.' });
   try {
@@ -615,20 +1060,21 @@ app.delete('/api/requirements/:id', async (req, res) => {
       memory.testCases = memory.testCases.filter(t => t.requirement_id !== id);
       memory.sprintRequirements = memory.sprintRequirements.filter(sr => sr.requirement_id !== id);
       memory.requirements = memory.requirements.filter(x => x.id !== id);
-      await addLog(projectId, 'REQUIREMENT', 'DELETED', r.title);
+      await addLog(projectId, 'REQUIREMENT', 'DELETED', r.title, req.user);
       return res.status(204).end();
     }
     const { rows } = await pool.query('DELETE FROM requirements WHERE id = $1 RETURNING title', [id]);
     if (!rows.length) return res.status(404).json({ error: 'Requirement not found.' });
-    await addLog(projectId, 'REQUIREMENT', 'DELETED', rows[0].title);
+    await addLog(projectId, 'REQUIREMENT', 'DELETED', rows[0].title, req.user);
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete requirement error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- TEST CASES & STEPS (FR-09 – FR-13) ---
-app.post('/api/requirements/:reqId/tests', async (req, res) => {
+// --- TEST CASES & STEPS ---
+app.post('/api/requirements/:reqId/tests', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const reqId = parseId(req.params.reqId);
   const title = cleanStr(req.body.title);
   const rawSteps = Array.isArray(req.body.steps) ? req.body.steps : [];
@@ -640,11 +1086,13 @@ app.post('/api/requirements/:reqId/tests', async (req, res) => {
 
     let testCase;
     let createdSteps = [];
+    const creator = actorLabel(req.user);
     if (!useDb) {
       testCase = {
         id: memory.nextIds.test++,
         requirement_id: reqId,
         title,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.testCases.push(testCase);
@@ -661,8 +1109,8 @@ app.post('/api/requirements/:reqId/tests', async (req, res) => {
       });
     } else {
       const { rows } = await pool.query(
-        'INSERT INTO test_cases (requirement_id, title) VALUES ($1, $2) RETURNING *',
-        [reqId, title]
+        'INSERT INTO test_cases (requirement_id, title, created_by) VALUES ($1, $2, $3) RETURNING *',
+        [reqId, title, creator]
       );
       testCase = rows[0];
       for (let i = 0; i < steps.length; i++) {
@@ -673,14 +1121,16 @@ app.post('/api/requirements/:reqId/tests', async (req, res) => {
         createdSteps.push(sRows[0]);
       }
     }
-    await addLog(projectId, 'TEST_CASE', 'CREATED', `${testCase.title} (${createdSteps.length} steps)`);
+    const action = req.body.source === 'AI_ACCEPTED' ? 'AI_DRAFT_ACCEPTED' : 'CREATED';
+    await addLog(projectId, 'TEST_CASE', action, `${testCase.title} (${createdSteps.length} steps)`, req.user);
     res.status(201).json({ ...testCase, steps: createdSteps });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Create test error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.post('/api/tests/:id/copy', async (req, res) => {
+app.post('/api/tests/:id/copy', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid test ID.' });
   try {
@@ -689,12 +1139,14 @@ app.post('/api/tests/:id/copy', async (req, res) => {
 
     let copy;
     let newSteps = [];
+    const creator = actorLabel(req.user);
     if (!useDb) {
       const orig = memory.testCases.find(t => t.id === id);
       copy = {
         id: memory.nextIds.test++,
         requirement_id: orig.requirement_id,
         title: `${orig.title} (Copy)`,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.testCases.push(copy);
@@ -716,8 +1168,8 @@ app.post('/api/tests/:id/copy', async (req, res) => {
       const { rows: origRows } = await pool.query('SELECT * FROM test_cases WHERE id = $1', [id]);
       const orig = origRows[0];
       const { rows: copyRows } = await pool.query(
-        'INSERT INTO test_cases (requirement_id, title) VALUES ($1, $2) RETURNING *',
-        [orig.requirement_id, `${orig.title} (Copy)`]
+        'INSERT INTO test_cases (requirement_id, title, created_by) VALUES ($1, $2, $3) RETURNING *',
+        [orig.requirement_id, `${orig.title} (Copy)`, creator]
       );
       copy = copyRows[0];
       const { rows: origSteps } = await pool.query(
@@ -732,14 +1184,15 @@ app.post('/api/tests/:id/copy', async (req, res) => {
         newSteps.push(nsRows[0]);
       }
     }
-    await addLog(projectId, 'TEST_CASE', 'COPIED', copy.title);
+    await addLog(projectId, 'TEST_CASE', 'COPIED', copy.title, req.user);
     res.status(201).json({ ...copy, steps: newSteps });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Copy test error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.post('/api/tests/:id/reset', async (req, res) => {
+app.post('/api/tests/:id/reset', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid test ID.' });
   try {
@@ -748,19 +1201,20 @@ app.post('/api/tests/:id/reset', async (req, res) => {
     if (!useDb) {
       const orig = memory.testCases.find(t => t.id === id);
       memory.testSteps.filter(s => s.test_case_id === id).forEach(s => { s.status = 'pending'; });
-      await addLog(projectId, 'TEST_RUN', 'RESET', `New run started for ${orig.title}`);
+      await addLog(projectId, 'TEST_RUN', 'RESET', `New run started for ${orig.title}`, req.user);
       return res.json({ ok: true });
     }
     const { rows } = await pool.query('SELECT title FROM test_cases WHERE id = $1', [id]);
     await pool.query("UPDATE test_steps SET status = 'pending' WHERE test_case_id = $1", [id]);
-    await addLog(projectId, 'TEST_RUN', 'RESET', `New run started for ${rows[0].title}`);
+    await addLog(projectId, 'TEST_RUN', 'RESET', `New run started for ${rows[0].title}`, req.user);
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Reset test error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.delete('/api/tests/:id', async (req, res) => {
+app.delete('/api/tests/:id', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid test ID.' });
   try {
@@ -770,20 +1224,21 @@ app.delete('/api/tests/:id', async (req, res) => {
       if (!orig) return res.status(404).json({ error: 'Test not found.' });
       memory.testCases = memory.testCases.filter(t => t.id !== id);
       memory.testSteps = memory.testSteps.filter(s => s.test_case_id !== id);
-      await addLog(projectId, 'TEST_CASE', 'DELETED', orig.title);
+      await addLog(projectId, 'TEST_CASE', 'DELETED', orig.title, req.user);
       return res.status(204).end();
     }
     const { rows } = await pool.query('DELETE FROM test_cases WHERE id = $1 RETURNING title', [id]);
     if (!rows.length) return res.status(404).json({ error: 'Test not found.' });
-    await addLog(projectId, 'TEST_CASE', 'DELETED', rows[0].title);
+    await addLog(projectId, 'TEST_CASE', 'DELETED', rows[0].title, req.user);
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete test error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- TEST STEP EXECUTION (FR-18 – FR-24) ---
-app.patch('/api/steps/:id', async (req, res) => {
+// --- TEST STEP EXECUTION ---
+app.patch('/api/steps/:id', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const id = parseId(req.params.id);
   const status = req.body.status;
   if (!id || !VALID_STEP_STATUSES.includes(status)) {
@@ -831,46 +1286,50 @@ app.patch('/api/steps/:id', async (req, res) => {
       const tcObj = reqObj ? reqObj.tests.find(t => t.id === testId) : null;
       const action = status === 'passed' ? 'STEP_PASSED' : status === 'failed' ? 'STEP_FAILED' : 'STEP_RESET';
       const label = `${tcObj ? tcObj.code : 'TC'} Step ${step.step_order} -> ${status.toUpperCase()} (Req: ${(reqObj ? reqObj.derived_status : 'waiting').toUpperCase()})`;
-      await addLog(projectId, 'TEST_RUN', action, label);
+      await addLog(projectId, 'TEST_RUN', action, label, req.user);
     }
     res.json(step);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Update step error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-// --- SPRINTS (FR-14 – FR-17) ---
-app.post('/api/projects/:projectId/sprints', async (req, res) => {
+// --- SPRINTS ---
+app.post('/api/projects/:projectId/sprints', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
   const name = cleanStr(req.body.name);
   const status = VALID_SPRINT_STATUSES.includes(req.body.status) ? req.body.status : 'active';
   if (!projectId || !name) return res.status(400).json({ error: 'Sprint name is required.' });
   try {
     let sprint;
+    const creator = actorLabel(req.user);
     if (!useDb) {
       sprint = {
         id: memory.nextIds.sprint++,
         project_id: projectId,
         name,
         status,
+        created_by: creator,
         created_at: new Date().toISOString()
       };
       memory.sprints.unshift(sprint);
     } else {
       const { rows } = await pool.query(
-        'INSERT INTO sprints (project_id, name, status) VALUES ($1, $2, $3) RETURNING *',
-        [projectId, name, status]
+        'INSERT INTO sprints (project_id, name, status, created_by) VALUES ($1, $2, $3, $4) RETURNING *',
+        [projectId, name, status, creator]
       );
       sprint = rows[0];
     }
-    await addLog(projectId, 'SPRINT', 'CREATED', `${sprint.name} (${sprint.status})`);
+    await addLog(projectId, 'SPRINT', 'CREATED', `${sprint.name} (${sprint.status})`, req.user);
     res.status(201).json({ ...sprint, requirement_ids: [] });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Create sprint error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.patch('/api/sprints/:id', async (req, res) => {
+app.patch('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid sprint ID.' });
   const hasName = req.body.name !== undefined;
@@ -897,14 +1356,15 @@ app.patch('/api/sprints/:id', async (req, res) => {
       if (!rows.length) return res.status(404).json({ error: 'Sprint not found.' });
       sprint = rows[0];
     }
-    await addLog(sprint.project_id, 'SPRINT', 'UPDATED', `${sprint.name} -> ${sprint.status}`);
+    await addLog(sprint.project_id, 'SPRINT', 'UPDATED', `${sprint.name} -> ${sprint.status}`, req.user);
     res.json(sprint);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Update sprint error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.delete('/api/sprints/:id', async (req, res) => {
+app.delete('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid sprint ID.' });
   try {
@@ -913,19 +1373,20 @@ app.delete('/api/sprints/:id', async (req, res) => {
       if (!sprint) return res.status(404).json({ error: 'Sprint not found.' });
       memory.sprintRequirements = memory.sprintRequirements.filter(sr => sr.sprint_id !== id);
       memory.sprints = memory.sprints.filter(s => s.id !== id);
-      await addLog(sprint.project_id, 'SPRINT', 'DELETED', sprint.name);
+      await addLog(sprint.project_id, 'SPRINT', 'DELETED', sprint.name, req.user);
       return res.status(204).end();
     }
     const { rows } = await pool.query('DELETE FROM sprints WHERE id = $1 RETURNING project_id, name', [id]);
     if (!rows.length) return res.status(404).json({ error: 'Sprint not found.' });
-    await addLog(rows[0].project_id, 'SPRINT', 'DELETED', rows[0].name);
+    await addLog(rows[0].project_id, 'SPRINT', 'DELETED', rows[0].name, req.user);
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete sprint error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.post('/api/sprints/:sprintId/requirements', async (req, res) => {
+app.post('/api/sprints/:sprintId/requirements', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const sprintId = parseId(req.params.sprintId);
   const reqId = parseId(req.body.requirement_id);
   if (!sprintId || !reqId) return res.status(400).json({ error: 'Valid sprintId and requirement_id required.' });
@@ -936,7 +1397,7 @@ app.post('/api/sprints/:sprintId/requirements', async (req, res) => {
       if (!sprint || !requirement) return res.status(404).json({ error: 'Sprint or requirement not found.' });
       const exists = memory.sprintRequirements.some(sr => sr.sprint_id === sprintId && sr.requirement_id === reqId);
       if (!exists) memory.sprintRequirements.push({ sprint_id: sprintId, requirement_id: reqId });
-      await addLog(sprint.project_id, 'SPRINT', 'REQ_ADDED', `${requirement.title} -> ${sprint.name}`);
+      await addLog(sprint.project_id, 'SPRINT', 'REQ_ADDED', `${requirement.title} -> ${sprint.name}`, req.user);
       return res.status(201).json({ ok: true });
     }
     await pool.query(
@@ -946,15 +1407,16 @@ app.post('/api/sprints/:sprintId/requirements', async (req, res) => {
     const sp = await pool.query('SELECT project_id, name FROM sprints WHERE id = $1', [sprintId]);
     const rq = await pool.query('SELECT title FROM requirements WHERE id = $1', [reqId]);
     if (sp.rows.length && rq.rows.length) {
-      await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_ADDED', `${rq.rows[0].title} -> ${sp.rows[0].name}`);
+      await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_ADDED', `${rq.rows[0].title} -> ${sp.rows[0].name}`, req.user);
     }
     res.status(201).json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Add sprint req error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-app.delete('/api/sprints/:sprintId/requirements/:reqId', async (req, res) => {
+app.delete('/api/sprints/:sprintId/requirements/:reqId', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const sprintId = parseId(req.params.sprintId);
   const reqId = parseId(req.params.reqId);
   if (!sprintId || !reqId) return res.status(400).json({ error: 'Valid sprintId and requirement_id required.' });
@@ -964,15 +1426,112 @@ app.delete('/api/sprints/:sprintId/requirements/:reqId', async (req, res) => {
       memory.sprintRequirements = memory.sprintRequirements.filter(
         sr => !(sr.sprint_id === sprintId && sr.requirement_id === reqId)
       );
-      if (sprint) await addLog(sprint.project_id, 'SPRINT', 'REQ_REMOVED', `REQ #${reqId} <- ${sprint.name}`);
+      if (sprint) await addLog(sprint.project_id, 'SPRINT', 'REQ_REMOVED', `REQ #${reqId} <- ${sprint.name}`, req.user);
       return res.status(204).end();
     }
     await pool.query('DELETE FROM sprint_requirements WHERE sprint_id = $1 AND requirement_id = $2', [sprintId, reqId]);
     const sp = await pool.query('SELECT project_id, name FROM sprints WHERE id = $1', [sprintId]);
-    if (sp.rows.length) await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_REMOVED', `REQ #${reqId} <- ${sp.rows[0].name}`);
+    if (sp.rows.length) {
+      await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_REMOVED', `REQ #${reqId} <- ${sp.rows[0].name}`, req.user);
+    }
     res.status(204).end();
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Remove sprint req error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+// --- AI ROUTES (Human-in-the-loop drafts & sprint summary) ---
+app.post('/api/ai/requirements/:reqId/draft-tests', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
+  const reqId = parseId(req.params.reqId);
+  const lang = req.body.lang === 'tr' ? 'tr' : 'en';
+  if (!reqId) return res.status(400).json({ error: 'Invalid requirement ID.' });
+  try {
+    const projectId = await getProjectIdForRequirement(reqId);
+    if (!projectId) return res.status(404).json({ error: 'Requirement not found.' });
+    const ws = await getWorkspace(projectId);
+    const reqObj = ws ? ws.requirements.find(r => r.id === reqId) : null;
+    if (!reqObj) return res.status(404).json({ error: 'Requirement not found.' });
+
+    const outLang = lang === 'tr' ? 'Turkish' : 'English';
+    const raw = await callLlm([
+      {
+        role: 'system',
+        content: `You are a QA engineer. Return ONLY valid JSON with no markdown: {"drafts":[{"title":"...","steps":["step 1","step 2"]}]}. Generate 2 to 3 concise test cases (1 happy path, 1 negative/edge case) in ${outLang}. Each test case must have 2 to 4 actionable steps.`
+      },
+      {
+        role: 'user',
+        content: `Project: ${ws.project.name}\nEpic: ${reqObj.epic_title}\nRequirement: ${reqObj.code} - ${reqObj.title}\nAcceptance Criteria: ${reqObj.acceptance_criteria || 'None'}`
+      }
+    ], { temperature: 0.3, maxTokens: 700 });
+
+    const drafts = parseDraftsJson(raw);
+    if (!drafts.length) {
+      return res.status(502).json({ error: 'AI returned no valid test drafts.' });
+    }
+    await addLog(projectId, 'AI', 'DRAFT_TESTS_GENERATED', `${reqObj.code} (${drafts.length} drafts)`, req.user);
+    res.json({ drafts });
+  } catch (err) {
+    if (err.code === 'AI_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        code: 'AI_NOT_CONFIGURED'
+      });
+    }
+    console.error('AI draft tests error:', err.message);
+    res.status(err.status || 502).json({ error: err.message || 'AI generation failed.' });
+  }
+});
+
+app.post('/api/ai/sprints/:sprintId/summary', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
+  const sprintId = parseId(req.params.sprintId);
+  const lang = req.body.lang === 'tr' ? 'tr' : 'en';
+  if (!sprintId) return res.status(400).json({ error: 'Invalid sprint ID.' });
+  try {
+    let projectId;
+    if (!useDb) {
+      const s = memory.sprints.find(x => x.id === sprintId);
+      projectId = s ? s.project_id : null;
+    } else {
+      const { rows } = await pool.query('SELECT project_id FROM sprints WHERE id = $1', [sprintId]);
+      projectId = rows.length ? rows[0].project_id : null;
+    }
+    if (!projectId) return res.status(404).json({ error: 'Sprint not found.' });
+
+    const ws = await getWorkspace(projectId);
+    const sprint = ws ? ws.sprints.find(s => s.id === sprintId) : null;
+    if (!sprint) return res.status(404).json({ error: 'Sprint not found.' });
+
+    const reqSet = new Set(sprint.requirement_ids);
+    const sprintReqs = ws.requirements.filter(r => reqSet.has(r.id));
+    const details = sprintReqs.map(r => {
+      const tcSummary = r.tests.map(t => `${t.code}:${t.run_state}`).join(', ') || 'no tests';
+      return `- ${r.code} ${r.title} [${r.derived_status}] (${tcSummary})`;
+    }).join('\n') || 'No requirements assigned.';
+
+    const outLang = lang === 'tr' ? 'Turkish' : 'English';
+    const summary = await callLlm([
+      {
+        role: 'system',
+        content: `You are a Scrum release manager. Write a concise, plain-text sprint status summary in ${outLang} with 3 short parts: Progress, Risks/Blockers, and Recommended Next Action. Keep it under 160 words.`
+      },
+      {
+        role: 'user',
+        content: `Project: ${ws.project.name}\nSprint: ${sprint.name} (status: ${sprint.status})\nRequirements:\n${details}`
+      }
+    ], { temperature: 0.2, maxTokens: 450 });
+
+    await addLog(projectId, 'AI', 'SPRINT_SUMMARY', sprint.name, req.user);
+    res.json({ summary });
+  } catch (err) {
+    if (err.code === 'AI_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        code: 'AI_NOT_CONFIGURED'
+      });
+    }
+    console.error('AI sprint summary error:', err.message);
+    res.status(err.status || 502).json({ error: err.message || 'AI summary failed.' });
   }
 });
 

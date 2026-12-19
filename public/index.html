@@ -40,7 +40,7 @@
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
     .topbar { background: var(--card); border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; flex-wrap: wrap; }
     .brand-icon { width: 32px; height: 32px; border-radius: 9px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 16px; }
     .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .shell { max-width: 1120px; margin: 24px auto; padding: 0 20px 48px; }
@@ -60,6 +60,7 @@
     .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
     .card-header h2 { margin: 0; font-size: 20px; }
     .guide-banner { background: var(--primary-soft); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+    .alert-err { background: var(--err-bg); color: var(--err-fg); border-radius: 9px; padding: 10px 12px; font-size: 13px; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
     .kpi { background: var(--subtle); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
     .kpi .num { font-size: 28px; font-weight: 800; margin-bottom: 4px; }
@@ -77,11 +78,12 @@
     .row-main { flex: 1; min-width: 220px; }
     .row-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.02em; white-space: nowrap; }
-    .badge.verified, .badge.passed, .badge.Low, .badge.active { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge.verified, .badge.passed, .badge.Low, .badge.active, .badge.ai-on { background: var(--ok-bg); color: var(--ok-fg); }
     .badge.failed, .badge.High { background: var(--err-bg); color: var(--err-fg); }
     .badge.waiting, .badge.pending, .badge.Medium, .badge.planned { background: var(--warn-bg); color: var(--warn-fg); }
-    .badge.not_run, .badge.completed, .badge.neutral { background: var(--gray-bg); color: var(--gray-fg); }
-    input, select, textarea { font-family: inherit; font-size: 14px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); color: var(--text); }
+    .badge.not_run, .badge.completed, .badge.neutral, .badge.role { background: var(--gray-bg); color: var(--gray-fg); }
+    input, select, textarea { font-family: inherit; font-size: 14px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); color: var(--text); width: 100%; }
+    .topbar select { width: auto; }
     .form-box { background: var(--subtle); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; display: grid; gap: 10px; }
     .form-row { display: flex; gap: 10px; flex-wrap: wrap; }
     .form-row > * { flex: 1; min-width: 160px; }
@@ -101,13 +103,20 @@
     .step-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; flex-wrap: wrap; }
     .step-item:first-child { border-top: none; }
     .muted { color: var(--muted); font-size: 13px; }
-    .wizard-center { max-width: 540px; margin: 48px auto; }
+    .wizard-center { max-width: 480px; margin: 48px auto; }
     .wizard-step-tag { font-size: 12px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
+    .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 4px; margin-bottom: 16px; }
+    .auth-tab { border: none; background: transparent; color: var(--muted); padding: 8px; border-radius: 7px; font-weight: 700; cursor: pointer; }
+    .auth-tab.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
     .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: grid; place-items: center; z-index: 50; padding: 20px; }
-    .modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 460px; display: grid; gap: 10px; }
-    .log-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+    .modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 480px; display: grid; gap: 10px; max-height: 88vh; overflow-y: auto; }
+    .modal.wide { max-width: 640px; }
+    .draft-card { background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .draft-card ol { margin: 8px 0 10px; padding-left: 18px; font-size: 13px; }
+    .ai-text { white-space: pre-wrap; background: var(--subtle); border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-size: 14px; line-height: 1.5; }
+    .log-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
     .log-row:first-of-type { border-top: none; }
-    .toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; z-index: 60; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; z-index: 60; max-width: 420px; }
     @media (max-width: 820px) { .kpis { grid-template-columns: repeat(2, 1fr); } .board { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -118,6 +127,34 @@
     const I18N = {
       en: {
         appName: 'Sprint-Check',
+        signIn: 'Sign In',
+        register: 'Create Account',
+        signOut: 'Sign out',
+        fullName: 'Full name (e.g. Ferhat Çavdar)',
+        email: 'Email address',
+        password: 'Password (min 6 characters)',
+        role: 'Role',
+        rolePM: 'PM — Full access (projects, epics, requirements, sprints, tests)',
+        roleBA: 'BA — Manage epics, requirements, sprints & tests',
+        roleQA: 'QA — Run & manage tests (403 on epic/req/sprint delete)',
+        authTitle: 'Welcome to Sprint-Check',
+        authSubtitle: 'Sign in or create a team account so every requirement change and test run shows who made it.',
+        qaWaitingTitle: 'No projects yet',
+        qaWaitingDesc: 'You are signed in as QA. Ask a PM or BA to create the first project, or sign out and register as PM.',
+        roleLabel: 'Role',
+        aiReady: 'AI: Ready',
+        aiOff: 'AI: Off',
+        aiDraftTests: 'AI Draft Tests',
+        aiSprintSummary: 'AI Sprint Summary',
+        aiDraftTitle: 'Review AI Test Drafts',
+        aiDraftNote: 'Human-in-the-loop: Accept saves the draft as a test case. Reject discards it.',
+        aiSummaryTitle: 'AI Sprint Summary',
+        aiLoading: 'Asking VibeHub AI Gateway...',
+        aiNotConfiguredTitle: 'AI Gateway is not configured yet',
+        aiNotConfiguredBody: 'To activate AI Draft Tests and AI Sprint Summary, open VibeHub → Erişim and enable "AI Gateway iste", then redeploy so VK_LLM_API_KEY and VK_LLM_BASE_URL are injected into the container. No API keys are ever stored in source code.',
+        acceptSave: 'Accept & Save',
+        reject: 'Reject',
+        close: 'Close',
         newProject: 'New project',
         createProject: 'Create project',
         projectName: 'Project name (e.g. Campus Library Portal)',
@@ -132,7 +169,6 @@
         runReset: 'Start Run',
         pass: 'Pass',
         fail: 'Fail',
-        reset: 'Reset',
         stepProject: '1. Project',
         stepEpic: '2. Epic',
         stepReq: '3. Requirement',
@@ -147,7 +183,7 @@
         tabHistory: 'History',
         welcomeStep: 'Step 1 of 5 · Start your workspace',
         welcomeTitle: 'Create your first project',
-        welcomeDesc: 'After creating a project, we will guide you step by step: Epic → Requirement → Test Case → Sprint & Live Run.',
+        welcomeDesc: 'After creating a project, we guide you step by step: Epic → Requirement → Test Case → Sprint & Live Run.',
         guideEpic: 'Step 2 of 5: Create an Epic to group your requirements (e.g. Book Borrowing Flow).',
         guideReq: 'Step 3 of 5: Add a functional Requirement under this Epic.',
         guideTest: 'Step 4 of 5: Add a Test Case with ordered steps for this Requirement.',
@@ -160,12 +196,10 @@
         kpiCoverage: 'Test Coverage',
         needsAttention: 'Requirements Needing Attention',
         allGood: 'No failing requirements right now.',
-        setupProgress: 'Setup Flow Progress',
         boardTitle: 'Live Sprint Board',
         newSprint: 'New sprint',
         sprintName: 'Sprint name (e.g. Sprint 1)',
         noSprints: 'No sprints yet. Create one to track requirements on the live board.',
-        addReqToSprint: 'Add requirement to sprint',
         add: 'Add',
         progress: 'Progress',
         verifiedOf: 'verified',
@@ -217,15 +251,45 @@
         prio_Medium: 'Medium',
         prio_Low: 'Low',
         mode: 'Mode',
+        by: 'by',
         editProject: 'Edit project',
         editEpic: 'Edit epic',
         editReq: 'Edit requirement',
         remove: 'Remove',
         stepsCount: 'step(s)',
-        reqCount: 'req(s)'
+        reqCount: 'req(s)',
+        savedDraft: 'Draft saved as test case!'
       },
       tr: {
         appName: 'Sprint-Check',
+        signIn: 'Giriş Yap',
+        register: 'Kayıt Ol',
+        signOut: 'Çıkış',
+        fullName: 'Ad Soyad (ör. Ferhat Çavdar)',
+        email: 'E-posta adresi',
+        password: 'Şifre (en az 6 karakter)',
+        role: 'Rol',
+        rolePM: 'PM — Tam yetki (proje, epik, gereksinim, sprint, test)',
+        roleBA: 'BA — Epik, gereksinim, sprint ve test yönetimi',
+        roleQA: 'QA — Test oluşturma ve koşma (epik/gereksinim/sprint silmede 403)',
+        authTitle: 'Sprint-Check\'e Hoş Geldiniz',
+        authSubtitle: 'Her gereksinim değişikliğini ve test koşumunu kimin yaptığının görünmesi için giriş yapın veya hesap oluşturun.',
+        qaWaitingTitle: 'Henüz proje yok',
+        qaWaitingDesc: 'QA rolüyle giriş yaptınız. İlk projeyi bir PM veya BA oluşturmalı ya da çıkış yapıp PM hesabıyla kayıt olabilirsiniz.',
+        roleLabel: 'Rol',
+        aiReady: 'AI: Hazır',
+        aiOff: 'AI: Kapalı',
+        aiDraftTests: 'AI Test Taslağı',
+        aiSprintSummary: 'AI Sprint Özeti',
+        aiDraftTitle: 'AI Test Taslaklarını İncele',
+        aiDraftNote: 'İnsan onayı: Kabul Et taslağı test senaryosu olarak kaydeder. Reddet siler.',
+        aiSummaryTitle: 'AI Sprint Özeti',
+        aiLoading: 'VibeHub AI Gateway bekleniyor...',
+        aiNotConfiguredTitle: 'AI Gateway henüz yapılandırılmadı',
+        aiNotConfiguredBody: 'AI Test Taslağı ve AI Sprint Özeti özelliklerini açmak için VibeHub → Erişim ekranında "AI Gateway iste" seçeneğini aktif edip yeniden dağıtın (VK_LLM_API_KEY ve VK_LLM_BASE_URL otomatik eklenir). Koda asla API anahtarı yazılmaz.',
+        acceptSave: 'Kabul Et & Kaydet',
+        reject: 'Reddet',
+        close: 'Kapat',
         newProject: 'Yeni proje',
         createProject: 'Proje oluştur',
         projectName: 'Proje adı (ör. OkanBilet)',
@@ -240,7 +304,6 @@
         runReset: 'Koşum Başlat',
         pass: 'Geçti',
         fail: 'Kaldı',
-        reset: 'Sıfırla',
         stepProject: '1. Proje',
         stepEpic: '2. Epik',
         stepReq: '3. Gereksinim',
@@ -268,12 +331,10 @@
         kpiCoverage: 'Test Kapsama',
         needsAttention: 'Dikkat Gerektiren Gereksinimler',
         allGood: 'Şu an başarısız gereksinim yok.',
-        setupProgress: 'Sıralı Kurulum İlerlemesi',
         boardTitle: 'Canlı Sprint Panosu',
         newSprint: 'Yeni sprint',
         sprintName: 'Sprint adı (ör. Sprint 1)',
         noSprints: 'Henüz sprint yok. Canlı panoda takip etmek için oluşturun.',
-        addReqToSprint: 'Sprinte gereksinim ekle',
         add: 'Ekle',
         progress: 'İlerleme',
         verifiedOf: 'doğrulandı',
@@ -325,12 +386,14 @@
         prio_Medium: 'Orta',
         prio_Low: 'Düşük',
         mode: 'Mod',
+        by: 'ekleyen:',
         editProject: 'Projeyi düzenle',
         editEpic: 'Epiki düzenle',
         editReq: 'Gereksinimi düzenle',
         remove: 'Çıkar',
         stepsCount: 'adım',
-        reqCount: 'gereksinim'
+        reqCount: 'gereksinim',
+        savedDraft: 'Taslak test senaryosu olarak kaydedildi!'
       }
     };
 
@@ -338,6 +401,10 @@
       lang: localStorage.getItem('sc_lang') || 'en',
       theme: localStorage.getItem('sc_theme') || 'light',
       dbMode: '...',
+      aiConfigured: false,
+      user: null,
+      authMode: 'login',
+      authError: '',
       projects: [],
       selectedProjectId: Number(localStorage.getItem('sc_project_id')) || null,
       ws: null,
@@ -372,7 +439,7 @@
       state.toast = msg;
       renderToast();
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { state.toast = null; renderToast(); }, 2200);
+      toastTimer = setTimeout(() => { state.toast = null; renderToast(); }, 3200);
     }
 
     function renderToast() {
@@ -391,16 +458,35 @@
         headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Request failed' }));
-        throw new Error(err.error || 'Request failed');
+        const body = await res.json().catch(() => ({ error: 'Request failed' }));
+        const err = new Error(body.error || 'Request failed');
+        err.status = res.status;
+        err.code = body.code;
+        if (res.status === 401 && !url.startsWith('/api/auth/')) {
+          state.user = null;
+          state.ws = null;
+          state.projects = [];
+          render();
+        }
+        throw err;
       }
       return res.status === 204 ? null : res.json();
     }
 
     async function init() {
       applyTheme();
-      const st = await api('/api/status').catch(() => ({ database: 'Unknown' }));
+      const st = await api('/api/status').catch(() => ({ database: 'Unknown', aiConfigured: false }));
       state.dbMode = st.database;
+      state.aiConfigured = Boolean(st.aiConfigured);
+      const me = await api('/api/auth/me').catch(() => ({ user: null }));
+      state.user = me.user || null;
+      if (state.user) {
+        await bootstrapWorkspace();
+      }
+      render();
+    }
+
+    async function bootstrapWorkspace() {
       await loadProjects();
       if (state.selectedProjectId && state.projects.some(p => p.id === state.selectedProjectId)) {
         await loadWorkspace(state.selectedProjectId);
@@ -409,8 +495,10 @@
         state.selectedProjectId = firstActive.id;
         localStorage.setItem('sc_project_id', String(firstActive.id));
         await loadWorkspace(firstActive.id);
+      } else {
+        state.selectedProjectId = null;
+        state.ws = null;
       }
-      render();
     }
 
     async function loadProjects() {
@@ -437,16 +525,23 @@
         `<option value="${p.id}" ${p.id === state.selectedProjectId ? 'selected' : ''}>${esc(p.name)}${p.archived ? ' (Archived)' : ''}</option>`
       ).join('');
 
+      const authArea = state.user ? `
+        ${state.projects.length ? `<select id="projectSelect">${options}</select>` : ''}
+        <button class="primary" data-action="open-new-project">${esc(t('newProject'))}</button>
+        <span class="badge role">${esc(t('roleLabel'))}: ${esc(state.user.role)}</span>
+        <button data-action="logout">${esc(state.user.name)} · ${esc(t('signOut'))}</button>
+      ` : '';
+
       return `
         <header class="topbar">
           <div class="brand">
             <div class="brand-icon">✓</div>
             <span>${esc(t('appName'))}</span>
             <span class="badge neutral">${esc(t('mode'))}: ${esc(state.dbMode)}</span>
+            <span class="badge ${state.aiConfigured ? 'ai-on' : 'neutral'}">${esc(state.aiConfigured ? t('aiReady') : t('aiOff'))}</span>
           </div>
           <div class="topbar-right">
-            ${state.projects.length ? `<select id="projectSelect">${options}</select>` : ''}
-            <button class="primary" data-action="open-new-project">${esc(t('newProject'))}</button>
+            ${authArea}
             <button data-action="toggle-lang">${state.lang === 'en' ? 'TR' : 'EN'}</button>
             <button data-action="toggle-theme" title="Theme">${state.theme === 'light' ? '☾' : '☀'}</button>
           </div>
@@ -454,7 +549,50 @@
       `;
     }
 
+    function renderAuth() {
+      const isReg = state.authMode === 'register';
+      return `
+        <main class="shell">
+          <div class="card wizard-center">
+            <h2 style="margin:0 0 6px">${esc(t('authTitle'))}</h2>
+            <p class="muted" style="margin:0 0 18px">${esc(t('authSubtitle'))}</p>
+            <div class="auth-tabs">
+              <button type="button" class="auth-tab ${!isReg ? 'active' : ''}" data-action="auth-mode" data-mode="login">${esc(t('signIn'))}</button>
+              <button type="button" class="auth-tab ${isReg ? 'active' : ''}" data-action="auth-mode" data-mode="register">${esc(t('register'))}</button>
+            </div>
+            ${state.authError ? `<div class="alert-err" style="margin-bottom:12px">${esc(state.authError)}</div>` : ''}
+            <form id="authForm" style="display:grid;gap:10px">
+              ${isReg ? `<input name="name" required placeholder="${esc(t('fullName'))}" />` : ''}
+              <input name="email" type="email" required placeholder="${esc(t('email'))}" />
+              <input name="password" type="password" required minlength="6" placeholder="${esc(t('password'))}" />
+              ${isReg ? `
+                <div>
+                  <label class="muted" style="display:block;margin-bottom:4px">${esc(t('role'))}</label>
+                  <select name="role">
+                    <option value="PM">${esc(t('rolePM'))}</option>
+                    <option value="BA">${esc(t('roleBA'))}</option>
+                    <option value="QA">${esc(t('roleQA'))}</option>
+                  </select>
+                </div>
+              ` : ''}
+              <button type="submit" class="primary">${esc(isReg ? t('register') : t('signIn'))}</button>
+            </form>
+          </div>
+        </main>
+      `;
+    }
+
     function renderWelcome() {
+      if (state.user && state.user.role === 'QA') {
+        return `
+          <main class="shell">
+            <div class="card wizard-center">
+              <h2 style="margin:0 0 8px">${esc(t('qaWaitingTitle'))}</h2>
+              <p class="muted" style="margin:0">${esc(t('qaWaitingDesc'))}</p>
+            </div>
+          </main>
+        `;
+      }
       return `
         <main class="shell">
           <div class="card wizard-center">
@@ -492,7 +630,7 @@
           <div class="hero-top">
             <div>
               <h1>${esc(p.name)}</h1>
-              <p>${esc(p.description || 'CENG413 · Requirements, sprints & live test tracker')}</p>
+              <p>${esc(p.description || 'CENG413 · Requirements, sprints & live test tracker')}${p.created_by ? ` · ${esc(t('by'))} ${esc(p.created_by)}` : ''}</p>
             </div>
             <div class="row-actions">
               <button class="sm" data-action="open-edit-project">${esc(t('edit'))}</button>
@@ -608,7 +746,7 @@
             <div class="row">
               <div class="row-main">
                 <strong>${esc(e.title)}</strong>${e.description ? ` — <span class="muted">${esc(e.description)}</span>` : ''}
-                <div class="muted">${e.requirement_count} ${esc(t('reqCount'))}</div>
+                <div class="muted">${e.requirement_count} ${esc(t('reqCount'))}${e.created_by ? ` · ${esc(t('by'))} ${esc(e.created_by)}` : ''}</div>
               </div>
               <div class="row-actions">
                 <span class="badge ${esc(e.priority)}">${esc(t('prio_' + e.priority))}</span>
@@ -639,10 +777,11 @@
         <div class="row">
           <div class="row-main">
             <strong>${esc(r.code)} · ${esc(r.title)}</strong>
-            <div class="muted">${esc(r.epic_title)} · ${r.tests.length} ${esc(t('linkedTests'))}${r.acceptance_criteria ? ' · ' + esc(r.acceptance_criteria) : ''}</div>
+            <div class="muted">${esc(r.epic_title)} · ${r.tests.length} ${esc(t('linkedTests'))}${r.created_by ? ` · ${esc(t('by'))} ${esc(r.created_by)}` : ''}${r.acceptance_criteria ? ' · ' + esc(r.acceptance_criteria) : ''}</div>
           </div>
           <div class="row-actions">
             <span class="badge ${esc(r.derived_status)}">${esc(badgeLabel(r.derived_status))}</span>
+            <button class="sm" data-action="ai-draft-tests" data-id="${r.id}">${esc(t('aiDraftTests'))}</button>
             <button class="sm" data-action="open-req-tests" data-id="${r.id}">${esc(t('tabTests'))}</button>
             <button class="sm" data-action="open-edit-req" data-id="${r.id}">${esc(t('edit'))}</button>
             <button class="sm danger" data-action="delete-req" data-id="${r.id}">${esc(t('delete'))}</button>
@@ -741,7 +880,7 @@
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
                   <div>
                     <strong>${esc(tc.code)} · ${esc(tc.title)}</strong>
-                    <div class="muted">${esc(tc.req_code)} · ${esc(tc.req_title)} · ${tc.steps.length} ${esc(t('stepsCount'))} · <span class="badge ${esc(tc.req_status)}">${esc(badgeLabel(tc.req_status))}</span></div>
+                    <div class="muted">${esc(tc.req_code)} · ${esc(tc.req_title)} · ${tc.steps.length} ${esc(t('stepsCount'))}${tc.created_by ? ` · ${esc(t('by'))} ${esc(tc.created_by)}` : ''} · <span class="badge ${esc(tc.req_status)}">${esc(badgeLabel(tc.req_status))}</span></div>
                   </div>
                   <div class="row-actions">
                     <button class="sm" data-action="copy-test" data-id="${tc.id}">${esc(t('copy'))}</button>
@@ -796,11 +935,12 @@
             <h2>${esc(t('boardTitle'))}</h2>
             <div class="row-actions">
               ${sprints.length ? `
-                <select id="sprintSelect">
+                <select id="sprintSelect" style="width:auto">
                   ${sprints.map(s => `<option value="${s.id}" ${s.id === state.selectedSprintId ? 'selected' : ''}>${esc(s.name)} (${esc(badgeLabel(s.status))})</option>`).join('')}
                 </select>
               ` : ''}
               <button class="primary" data-action="toggle-form" data-form="sprint">${esc(t('newSprint'))}</button>
+              ${activeSprint ? `<button data-action="ai-sprint-summary" data-id="${activeSprint.id}">${esc(t('aiSprintSummary'))}</button>` : ''}
             </div>
           </div>
           ${(state.showSprintForm || !sprints.length) ? `
@@ -836,7 +976,7 @@
               ` : ''}
               <button class="sm danger" data-action="delete-sprint" data-id="${activeSprint.id}" style="flex:0">${esc(t('delete'))}</button>
             </div>
-            <div class="muted">${esc(t('progress'))}: ${pct}% (${verified.length}/${inSprint.length} ${esc(t('verifiedOf'))})</div>
+            <div class="muted">${esc(t('progress'))}: ${pct}% (${verified.length}/${inSprint.length} ${esc(t('verifiedOf'))})${activeSprint.created_by ? ` · ${esc(t('by'))} ${esc(activeSprint.created_by)}` : ''}</div>
             <div class="progress-wrap"><div class="progress-bar" style="width:${pct}%"></div></div>
             <div class="board">
               <div class="col"><h4>${esc(t('colWaiting'))} (${waiting.length})</h4>${waiting.map(renderCard).join('')}</div>
@@ -896,7 +1036,7 @@
           ${logs.length ? logs.map(l => `
             <div class="log-row">
               <span>[${esc(l.entity)}] <strong>${esc(l.action)}</strong> — ${esc(l.message)}</span>
-              <span class="muted">${new Date(l.created_at).toLocaleString(state.lang === 'tr' ? 'tr-TR' : 'en-US')}</span>
+              <span class="muted">${l.actor_name ? `<strong>${esc(l.actor_name)} (${esc(l.actor_role)})</strong> · ` : ''}${new Date(l.created_at).toLocaleString(state.lang === 'tr' ? 'tr-TR' : 'en-US')}</span>
             </div>
           `).join('') : `<p class="muted" style="margin:0">${esc(t('noLogs'))}</p>`}
         </div>
@@ -974,11 +1114,75 @@
           </div>
         `;
       }
+      if (m.type === 'ai-loading') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal">
+              <h3 style="margin:0">${esc(m.title)}</h3>
+              <p class="muted" style="margin:0">${esc(t('aiLoading'))}</p>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'ai-not-configured') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal">
+              <h3 style="margin:0">${esc(t('aiNotConfiguredTitle'))}</h3>
+              <p class="muted" style="margin:0;line-height:1.5">${esc(t('aiNotConfiguredBody'))}</p>
+              <div class="row-actions" style="justify-content:flex-end">
+                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'ai-summary') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal wide">
+              <h3 style="margin:0">${esc(t('aiSummaryTitle'))} · ${esc(m.sprintName)}</h3>
+              <div class="ai-text">${esc(m.summary)}</div>
+              <div class="row-actions" style="justify-content:flex-end">
+                <button type="button" class="primary" data-action="close-modal">${esc(t('close'))}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      if (m.type === 'ai-drafts') {
+        return `
+          <div class="modal-backdrop">
+            <div class="modal wide">
+              <h3 style="margin:0">${esc(t('aiDraftTitle'))} · ${esc(m.reqCode)}</h3>
+              <p class="muted" style="margin:0">${esc(t('aiDraftNote'))}</p>
+              ${m.drafts.map((d, idx) => `
+                <div class="draft-card">
+                  <strong>${esc(d.title)}</strong>
+                  <ol>${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+                  <div class="row-actions">
+                    <button type="button" class="sm primary" data-action="accept-draft" data-idx="${idx}">${esc(t('acceptSave'))}</button>
+                    <button type="button" class="sm danger" data-action="reject-draft" data-idx="${idx}">${esc(t('reject'))}</button>
+                  </div>
+                </div>
+              `).join('')}
+              <div class="row-actions" style="justify-content:flex-end">
+                <button type="button" data-action="close-modal">${esc(t('close'))}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
       return '';
     }
 
     function render() {
       const root = document.getElementById('app');
+      if (!state.user) {
+        root.innerHTML = renderTopbar() + renderAuth() + renderModal();
+        renderToast();
+        return;
+      }
       if (!state.ws) {
         root.innerHTML = renderTopbar() + renderWelcome() + renderModal();
         renderToast();
@@ -1005,7 +1209,9 @@
 
     async function refresh() {
       await loadProjects();
-      if (state.selectedProjectId) await loadWorkspace(state.selectedProjectId);
+      if (state.selectedProjectId && state.projects.some(p => p.id === state.selectedProjectId)) {
+        await loadWorkspace(state.selectedProjectId);
+      }
       render();
     }
 
@@ -1025,6 +1231,18 @@
           state.theme = state.theme === 'light' ? 'dark' : 'light';
           localStorage.setItem('sc_theme', state.theme);
           applyTheme();
+          render();
+        } else if (action === 'auth-mode') {
+          state.authMode = btn.dataset.mode;
+          state.authError = '';
+          render();
+        } else if (action === 'logout') {
+          await api('/api/auth/logout', { method: 'POST' });
+          state.user = null;
+          state.ws = null;
+          state.projects = [];
+          state.modal = null;
+          state.tab = 'dashboard';
           render();
         } else if (action === 'set-tab' || action === 'goto-step') {
           state.tab = btn.dataset.tab;
@@ -1099,6 +1317,63 @@
         } else if (action === 'toggle-gaps') {
           state.traceGapsOnly = !state.traceGapsOnly;
           render();
+        } else if (action === 'ai-draft-tests') {
+          const reqObj = state.ws.requirements.find(r => r.id === id);
+          if (!reqObj) return;
+          state.modal = { type: 'ai-loading', title: t('aiDraftTests') };
+          render();
+          try {
+            const res = await api(`/api/ai/requirements/${id}/draft-tests`, {
+              method: 'POST', body: JSON.stringify({ lang: state.lang })
+            });
+            state.modal = { type: 'ai-drafts', reqId: id, reqCode: reqObj.code, drafts: res.drafts || [] };
+            render();
+          } catch (err) {
+            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
+              state.modal = { type: 'ai-not-configured' };
+            } else {
+              state.modal = null;
+              notify(err.message);
+            }
+            render();
+          }
+        } else if (action === 'accept-draft' && state.modal && state.modal.type === 'ai-drafts') {
+          const idx = Number(btn.dataset.idx);
+          const draft = state.modal.drafts[idx];
+          if (!draft) return;
+          await api(`/api/requirements/${state.modal.reqId}/tests`, {
+            method: 'POST',
+            body: JSON.stringify({ title: draft.title, steps: draft.steps, source: 'AI_ACCEPTED' })
+          });
+          state.modal.drafts.splice(idx, 1);
+          if (!state.modal.drafts.length) state.modal = null;
+          notify(t('savedDraft'));
+          await refresh();
+        } else if (action === 'reject-draft' && state.modal && state.modal.type === 'ai-drafts') {
+          const idx = Number(btn.dataset.idx);
+          state.modal.drafts.splice(idx, 1);
+          if (!state.modal.drafts.length) state.modal = null;
+          render();
+        } else if (action === 'ai-sprint-summary') {
+          const sprint = state.ws.sprints.find(s => s.id === id);
+          if (!sprint) return;
+          state.modal = { type: 'ai-loading', title: t('aiSprintSummary') };
+          render();
+          try {
+            const res = await api(`/api/ai/sprints/${id}/summary`, {
+              method: 'POST', body: JSON.stringify({ lang: state.lang })
+            });
+            state.modal = { type: 'ai-summary', sprintName: sprint.name, summary: res.summary };
+            await refresh();
+          } catch (err) {
+            if (err.code === 'AI_NOT_CONFIGURED' || err.status === 503) {
+              state.modal = { type: 'ai-not-configured' };
+            } else {
+              state.modal = null;
+              notify(err.message);
+            }
+            render();
+          }
         }
       } catch (err) {
         notify(err.message);
@@ -1147,7 +1422,15 @@
       const data = Object.fromEntries(fd.entries());
 
       try {
-        if (e.target.id === 'welcomeProjectForm') {
+        if (e.target.id === 'authForm') {
+          state.authError = '';
+          const endpoint = state.authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+          const res = await api(endpoint, { method: 'POST', body: JSON.stringify(data) });
+          state.user = res.user;
+          state.tab = 'dashboard';
+          await bootstrapWorkspace();
+          render();
+        } else if (e.target.id === 'welcomeProjectForm') {
           const p = await api('/api/projects', { method: 'POST', body: JSON.stringify(data) });
           state.selectedProjectId = p.id;
           localStorage.setItem('sc_project_id', String(p.id));
@@ -1206,7 +1489,12 @@
           await refresh();
         }
       } catch (err) {
-        notify(err.message);
+        if (e.target.id === 'authForm') {
+          state.authError = err.message;
+          render();
+        } else {
+          notify(err.message);
+        }
       }
     });
 
