@@ -257,6 +257,11 @@ function getLlmConfig() {
   return { apiKey, endpoint, model };
 }
 
+function redactKey(text, apiKey) {
+  if (!text) return '';
+  return apiKey ? String(text).split(apiKey).join('***') : String(text);
+}
+
 async function callLlm(messages, { temperature = 0.3, maxTokens = 700 } = {}) {
   const cfg = getLlmConfig();
   if (!cfg) {
@@ -265,31 +270,49 @@ async function callLlm(messages, { temperature = 0.3, maxTokens = 700 } = {}) {
     err.code = 'AI_NOT_CONFIGURED';
     throw err;
   }
-  const res = await fetch(cfg.endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfg.apiKey}`
-    },
-    body: JSON.stringify({
-      model: cfg.model,
-      messages,
-      temperature,
-      max_tokens: maxTokens
-    }),
-    signal: AbortSignal.timeout(25000)
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    const err = new Error(`AI Gateway returned ${res.status}${text ? ': ' + text.slice(0, 140) : ''}`);
-    err.status = 502;
+  let res;
+  try {
+    res = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature,
+        max_tokens: maxTokens
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch (fetchErr) {
+    const causeMsg = fetchErr && fetchErr.cause && fetchErr.cause.message ? ` (${fetchErr.cause.message})` : '';
+    const err = new Error(`AI Gateway connection failed [${cfg.endpoint}]: ${redactKey(fetchErr.message + causeMsg, cfg.apiKey)}`);
+    err.status = 424;
     throw err;
   }
-  const json = await res.json();
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    const safeText = redactKey(text, cfg.apiKey).slice(0, 300);
+    const err = new Error(`AI Gateway returned ${res.status} (model=${cfg.model}, endpoint=${cfg.endpoint})${safeText ? ': ' + safeText : ''}`);
+    err.status = 424;
+    throw err;
+  }
+  const rawText = await res.text().catch(() => '');
+  let json;
+  try {
+    json = JSON.parse(rawText);
+  } catch {
+    const safeText = redactKey(rawText, cfg.apiKey).slice(0, 250);
+    const err = new Error(`AI Gateway returned non-JSON response (model=${cfg.model}): ${safeText}`);
+    err.status = 424;
+    throw err;
+  }
   const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (!content || typeof content !== 'string') {
-    const err = new Error('AI Gateway returned an empty response.');
-    err.status = 502;
+    const err = new Error(`AI Gateway returned an empty response (model=${cfg.model}).`);
+    err.status = 424;
     throw err;
   }
   return content.trim();
@@ -370,56 +393,6 @@ function parseTestAdviceJson(raw) {
     recommended_test: (recommended_test && recommended_test.steps.length) ? recommended_test : null
   };
 }
-
-app.post('/api/ai/tests/:testId/suggest', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
-  const testId = parseId(req.params.testId);
-  const lang = req.body && req.body.lang === 'tr' ? 'tr' : 'en';
-  if (!testId) return res.status(400).json({ error: 'Invalid test ID.' });
-  try {
-    const projectId = await getProjectIdForTest(testId);
-    if (!projectId) return res.status(404).json({ error: 'Test case not found.' });
-    const ws = await getWorkspace(projectId);
-    if (!ws) return res.status(404).json({ error: 'Project not found.' });
-
-    let reqObj = null;
-    let testObj = null;
-    for (const r of ws.requirements) {
-      const found = r.tests.find(t => t.id === testId);
-      if (found) { reqObj = r; testObj = found; break; }
-    }
-    if (!reqObj || !testObj) return res.status(404).json({ error: 'Test case not found.' });
-
-    const stepsText = testObj.steps.length
-      ? testObj.steps.map(s => `#${s.step_order} [${s.status}] ${s.instruction}`).join('\n')
-      : 'No steps defined yet.';
-    const hasFailed = testObj.steps.some(s => s.status === 'failed');
-    const outLang = lang === 'tr' ? 'Turkish' : 'English';
-
-    const raw = await callLlm([
-      {
-        role: 'system',
-        content: `You are a practical QA coach. Never pretend you executed the app; instead help the human tester decide Pass/Fail and improve coverage. Return ONLY valid JSON (no markdown) in ${outLang}: {"step_checks":[{"step_order":1,"pass_when":"...","fail_when":"..."}],"suggestions":["..."],"failure_hint":"...","recommended_test":{"title":"...","steps":["...","..."]}}. Keep every text short and concrete. ${hasFailed ? 'At least one step failed, so explain likely root causes in failure_hint.' : 'If no step failed yet, leave failure_hint empty or give a 1-sentence reminder of what evidence to check.'}`
-      },
-      {
-        role: 'user',
-        content: `Project: ${ws.project.name}\nEpic: ${reqObj.epic_title}\nRequirement: ${reqObj.code} - ${reqObj.title}\nAcceptance Criteria: ${reqObj.acceptance_criteria || 'None'}\nTest Case: ${testObj.code} - ${testObj.title}\nSteps:\n${stepsText}`
-      }
-    ], { temperature: 0.3, maxTokens: 850 });
-
-    const advice = parseTestAdviceJson(raw);
-    await addLog(projectId, 'AI', 'TEST_ADVICE', `${testObj.code} (${reqObj.code})`, req.user);
-    res.json({ reqId: reqObj.id, reqCode: reqObj.code, testCode: testObj.code, advice });
-  } catch (err) {
-    if (err.code === 'AI_NOT_CONFIGURED') {
-      return res.status(503).json({
-        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
-        code: 'AI_NOT_CONFIGURED'
-      });
-    }
-    console.error('AI test advice error:', err.message);
-    res.status(err.status || 502).json({ error: err.message || 'AI suggestion failed.' });
-  }
-});
 
 // --- DB INIT & MIGRATIONS ---
 async function initDb() {
@@ -1541,10 +1514,10 @@ app.delete('/api/sprints/:sprintId/requirements/:reqId', requireAuth, requireRol
   }
 });
 
-// --- AI ROUTES (Human-in-the-loop drafts & sprint summary) ---
+// --- AI ROUTES (Human-in-the-loop drafts, QA coach & sprint summary) ---
 app.post('/api/ai/requirements/:reqId/draft-tests', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const reqId = parseId(req.params.reqId);
-  const lang = req.body.lang === 'tr' ? 'tr' : 'en';
+  const lang = req.body && req.body.lang === 'tr' ? 'tr' : 'en';
   if (!reqId) return res.status(400).json({ error: 'Invalid requirement ID.' });
   try {
     const projectId = await getProjectIdForRequirement(reqId);
@@ -1567,7 +1540,7 @@ app.post('/api/ai/requirements/:reqId/draft-tests', requireAuth, requireRole('PM
 
     const drafts = parseDraftsJson(raw);
     if (!drafts.length) {
-      return res.status(502).json({ error: 'AI returned no valid test drafts.' });
+      return res.status(424).json({ error: 'AI returned no valid test drafts.' });
     }
     await addLog(projectId, 'AI', 'DRAFT_TESTS_GENERATED', `${reqObj.code} (${drafts.length} drafts)`, req.user);
     res.json({ drafts });
@@ -1579,13 +1552,63 @@ app.post('/api/ai/requirements/:reqId/draft-tests', requireAuth, requireRole('PM
       });
     }
     console.error('AI draft tests error:', err.message);
-    res.status(err.status || 502).json({ error: err.message || 'AI generation failed.' });
+    res.status(err.status || 424).json({ error: err.message || 'AI generation failed.' });
+  }
+});
+
+app.post('/api/ai/tests/:testId/suggest', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
+  const testId = parseId(req.params.testId);
+  const lang = req.body && req.body.lang === 'tr' ? 'tr' : 'en';
+  if (!testId) return res.status(400).json({ error: 'Invalid test ID.' });
+  try {
+    const projectId = await getProjectIdForTest(testId);
+    if (!projectId) return res.status(404).json({ error: 'Test case not found.' });
+    const ws = await getWorkspace(projectId);
+    if (!ws) return res.status(404).json({ error: 'Project not found.' });
+
+    let reqObj = null;
+    let testObj = null;
+    for (const r of ws.requirements) {
+      const found = r.tests.find(t => t.id === testId);
+      if (found) { reqObj = r; testObj = found; break; }
+    }
+    if (!reqObj || !testObj) return res.status(404).json({ error: 'Test case not found.' });
+
+    const stepsText = testObj.steps.length
+      ? testObj.steps.map(s => `#${s.step_order} [${s.status}] ${s.instruction}`).join('\n')
+      : 'No steps defined yet.';
+    const hasFailed = testObj.steps.some(s => s.status === 'failed');
+    const outLang = lang === 'tr' ? 'Turkish' : 'English';
+
+    const raw = await callLlm([
+      {
+        role: 'system',
+        content: `You are a practical QA coach. Never pretend you executed the app; instead help the human tester decide Pass/Fail and improve coverage. Return ONLY valid JSON (no markdown) in ${outLang}: {"step_checks":[{"step_order":1,"pass_when":"...","fail_when":"..."}],"suggestions":["..."],"failure_hint":"...","recommended_test":{"title":"...","steps":["...","..."]}}. Keep every text short and concrete. ${hasFailed ? 'At least one step failed, so explain likely root causes in failure_hint.' : 'If no step failed yet, leave failure_hint empty or give a 1-sentence reminder of what evidence to check.'}`
+      },
+      {
+        role: 'user',
+        content: `Project: ${ws.project.name}\nEpic: ${reqObj.epic_title}\nRequirement: ${reqObj.code} - ${reqObj.title}\nAcceptance Criteria: ${reqObj.acceptance_criteria || 'None'}\nTest Case: ${testObj.code} - ${testObj.title}\nSteps:\n${stepsText}`
+      }
+    ], { temperature: 0.3, maxTokens: 850 });
+
+    const advice = parseTestAdviceJson(raw);
+    await addLog(projectId, 'AI', 'TEST_ADVICE', `${testObj.code} (${reqObj.code})`, req.user);
+    res.json({ reqId: reqObj.id, reqCode: reqObj.code, testCode: testObj.code, advice });
+  } catch (err) {
+    if (err.code === 'AI_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'AI is not configured. Enable AI Gateway in VibeHub so VK_LLM_API_KEY and VK_LLM_BASE_URL are set.',
+        code: 'AI_NOT_CONFIGURED'
+      });
+    }
+    console.error('AI test advice error:', err.message);
+    res.status(err.status || 424).json({ error: err.message || 'AI suggestion failed.' });
   }
 });
 
 app.post('/api/ai/sprints/:sprintId/summary', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const sprintId = parseId(req.params.sprintId);
-  const lang = req.body.lang === 'tr' ? 'tr' : 'en';
+  const lang = req.body && req.body.lang === 'tr' ? 'tr' : 'en';
   if (!sprintId) return res.status(400).json({ error: 'Invalid sprint ID.' });
   try {
     let projectId;
@@ -1631,8 +1654,73 @@ app.post('/api/ai/sprints/:sprintId/summary', requireAuth, requireRole('PM', 'BA
       });
     }
     console.error('AI sprint summary error:', err.message);
-    res.status(err.status || 502).json({ error: err.message || 'AI summary failed.' });
+    res.status(err.status || 424).json({ error: err.message || 'AI summary failed.' });
   }
+});
+
+// Safe PM-only diagnostic route (exposes env var names only, never secret values)
+app.get('/api/ai/check', requireAuth, requireRole('PM'), async (req, res) => {
+  const cfg = getLlmConfig();
+  const envNames = Object.keys(process.env)
+    .filter(k => /^(VK_|LLM_|OPENAI_|AI_|ANTHROPIC_|GEMINI_)/i.test(k))
+    .sort();
+  if (!cfg) {
+    return res.json({ configured: false, envNames });
+  }
+  const u = new URL(cfg.endpoint);
+  u.pathname = u.pathname.replace(/\/chat\/completions$/, '/models');
+  const modelsUrl = u.toString();
+
+  let modelsStatus = null;
+  let models = [];
+  let modelsError = null;
+  try {
+    const r = await fetch(modelsUrl, {
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    modelsStatus = r.status;
+    const raw = await r.text();
+    if (r.ok) {
+      try {
+        const j = JSON.parse(raw);
+        const list = Array.isArray(j) ? j : (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : []));
+        models = list.map(m => (typeof m === 'string' ? m : (m && (m.id || m.name)))).filter(Boolean).slice(0, 20);
+      } catch {
+        modelsError = redactKey(raw, cfg.apiKey).slice(0, 200);
+      }
+    } else {
+      modelsError = redactKey(raw, cfg.apiKey).slice(0, 250);
+    }
+  } catch (e) {
+    const causeMsg = e && e.cause && e.cause.message ? ` (${e.cause.message})` : '';
+    modelsError = redactKey(e.message + causeMsg, cfg.apiKey);
+  }
+  res.json({
+    configured: true,
+    envNames,
+    resolvedEndpoint: cfg.endpoint,
+    modelsUrl,
+    configuredModel: cfg.model,
+    modelFromEnv: Boolean(cleanStr(process.env.VK_LLM_MODEL)),
+    modelsStatus,
+    models,
+    modelsError
+  });
+});
+
+// Always return JSON for unknown API routes and API errors
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: `API route not found: ${req.method} ${req.originalUrl}` });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (req.path.startsWith('/api/')) {
+    console.error('Unhandled API error:', err.message);
+    return res.status(err.status || 500).json({ error: err.message || 'Internal server error.' });
+  }
+  next(err);
 });
 
 initDb()
