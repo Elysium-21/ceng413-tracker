@@ -1,5 +1,7 @@
 .git
 .env
 .local.env
+.env*
+*.log
 node_modules
 *.md
