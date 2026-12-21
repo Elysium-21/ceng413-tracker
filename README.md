@@ -2,22 +2,30 @@
 
 Requirements, epics, test cases, sprints, traceability matrix, and role-based audit logging (`PM`, `BA`, `QA`) built for VibeHub deployment.
 
+- **Live App (VibeHub):** https://sprint-check.okan-uni.atptech.services
+- **Database:** PostgreSQL (`DATABASE_URL` environment variable)
+
 ## Team
-| Name | Role |
-| --- | --- |
-| Ferhat Çavdar | Development & VibeHub Deployment |
-| Selena Paşa | QA Testing & Verification |
-| Yağmur Gökaydınoğlu | Presentation |
+
+| Name | Role | Responsibility |
+| --- | --- | --- |
+| Ferhat Çavdar | **PM** | Development, repository management, architecture, and VibeHub deployment |
+| Selena Paşa | **QA** | QA testing, verification, and test report |
+| Yağmur Gökaydınoğlu | **BA** | Business analysis, requirements/scope alignment, and presentation |
 
 ## Architecture & Security
+
 - **Stateless app + external DB:** Uses `DATABASE_URL` (PostgreSQL) when configured, with automatic table initialization and in-memory fallback for local/smoke checks.
-- **Auth & RBAC:** Passwords hashed with `scrypt`, session cookies (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS), and role checks (`403` on unauthorized mutations such as QA deleting requirements/epics/sprints).
+- **Auth & RBAC:** Passwords hashed with `scrypt`, session cookies (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS), and strict role checks (`403` on unauthorized mutations; core project, epic, requirement, and sprint mutations are restricted to `PM`).
 - **Health probes:** `/healthz` and `/readyz` return `200 OK` without auth middleware.
 - **Config & secrets:** All runtime settings come from environment variables; no API keys or secrets are stored in source or `Dockerfile`.
 
 ## Local Run & Verification
+
+> Note: Because `package-lock.json` is not present in the repository, use `npm install` rather than `npm ci`.
+
 ```bash
-npm ci
+npm install
 npm start
 curl -sf http://localhost:8080/healthz
 curl -sf http://localhost:8080/readyz
