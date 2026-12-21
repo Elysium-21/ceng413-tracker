@@ -9,6 +9,16 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 const PORT = process.env.PORT || 8080;
+const MAX_TITLE_LEN = 200;
+const MAX_DESC_LEN = 2000;
+const MAX_STEP_LEN = 500;
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -19,6 +29,8 @@ app.get('/readyz', (req, res) => res.status(200).send('OK'));
 
 // Database setup (falls back to in-memory if DATABASE_URL is missing)
 const useDb = Boolean(process.env.DATABASE_URL);
+let dbReady = false;
+let dbError = null;
 const pool = useDb
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -54,8 +66,9 @@ function parseId(value) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-function cleanStr(value) {
-  return typeof value === 'string' ? value.trim() : '';
+function cleanStr(value, maxLen = MAX_DESC_LEN) {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
 }
 
 function fmtCode(prefix, num) {
@@ -238,94 +251,102 @@ async function initDb() {
     console.log('DATABASE_URL not set: running in in-memory mode.');
     return;
   }
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS users (
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      role TEXT NOT NULL DEFAULT 'PM',
-      password_hash TEXT NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-      expires_at TIMESTAMPTZ NOT NULL,
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS projects (
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL,
-      description TEXT DEFAULT '',
-      archived BOOLEAN DEFAULT FALSE,
-      created_by TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS epics (
-      id SERIAL PRIMARY KEY,
-      project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      priority TEXT NOT NULL DEFAULT 'Medium',
-      description TEXT DEFAULT '',
-      created_by TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS requirements (
-      id SERIAL PRIMARY KEY,
-      epic_id INTEGER REFERENCES epics(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      acceptance_criteria TEXT DEFAULT '',
-      created_by TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS test_cases (
-      id SERIAL PRIMARY KEY,
-      requirement_id INTEGER REFERENCES requirements(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      created_by TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS test_steps (
-      id SERIAL PRIMARY KEY,
-      test_case_id INTEGER REFERENCES test_cases(id) ON DELETE CASCADE,
-      step_order INTEGER NOT NULL,
-      instruction TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending'
-    );
-    CREATE TABLE IF NOT EXISTS sprints (
-      id SERIAL PRIMARY KEY,
-      project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-      name TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'planned',
-      created_by TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS sprint_requirements (
-      sprint_id INTEGER REFERENCES sprints(id) ON DELETE CASCADE,
-      requirement_id INTEGER REFERENCES requirements(id) ON DELETE CASCADE,
-      PRIMARY KEY (sprint_id, requirement_id)
-    );
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id SERIAL PRIMARY KEY,
-      project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-      entity TEXT NOT NULL,
-      action TEXT NOT NULL,
-      message TEXT NOT NULL,
-      actor_name TEXT DEFAULT '',
-      actor_role TEXT DEFAULT '',
-      actor_email TEXT DEFAULT '',
-      created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-    ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
-    ALTER TABLE epics ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
-    ALTER TABLE requirements ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
-    ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
-    ALTER TABLE sprints ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
-    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_name TEXT DEFAULT '';
-    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_role TEXT DEFAULT '';
-    ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_email TEXT DEFAULT '';
-  `);
-  console.log('PostgreSQL tables ready.');
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        role TEXT NOT NULL DEFAULT 'PM',
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS projects (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        archived BOOLEAN DEFAULT FALSE,
+        created_by TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS epics (
+        id SERIAL PRIMARY KEY,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'Medium',
+        description TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS requirements (
+        id SERIAL PRIMARY KEY,
+        epic_id INTEGER REFERENCES epics(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        acceptance_criteria TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS test_cases (
+        id SERIAL PRIMARY KEY,
+        requirement_id INTEGER REFERENCES requirements(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        created_by TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS test_steps (
+        id SERIAL PRIMARY KEY,
+        test_case_id INTEGER REFERENCES test_cases(id) ON DELETE CASCADE,
+        step_order INTEGER NOT NULL,
+        instruction TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+      );
+      CREATE TABLE IF NOT EXISTS sprints (
+        id SERIAL PRIMARY KEY,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'planned',
+        created_by TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS sprint_requirements (
+        sprint_id INTEGER REFERENCES sprints(id) ON DELETE CASCADE,
+        requirement_id INTEGER REFERENCES requirements(id) ON DELETE CASCADE,
+        PRIMARY KEY (sprint_id, requirement_id)
+      );
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id SERIAL PRIMARY KEY,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        entity TEXT NOT NULL,
+        action TEXT NOT NULL,
+        message TEXT NOT NULL,
+        actor_name TEXT DEFAULT '',
+        actor_role TEXT DEFAULT '',
+        actor_email TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+      ALTER TABLE epics ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+      ALTER TABLE requirements ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+      ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+      ALTER TABLE sprints ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT '';
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_name TEXT DEFAULT '';
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_role TEXT DEFAULT '';
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_email TEXT DEFAULT '';
+    `);
+    dbReady = true;
+    dbError = null;
+    console.log('PostgreSQL tables ready.');
+  } catch (err) {
+    dbReady = false;
+    dbError = err.message;
+    throw err;
+  }
 }
 
 async function addLog(projectId, entity, action, message, user) {
@@ -556,7 +577,10 @@ async function getWorkspace(projectId) {
 // --- PUBLIC STATUS ---
 app.get('/api/status', (req, res) => {
   res.json({
-    database: useDb ? 'PostgreSQL' : 'In-Memory'
+    database: useDb ? (dbReady ? 'PostgreSQL' : 'PostgreSQL (Error)') : 'In-Memory',
+    db_configured: useDb,
+    db_ready: useDb ? dbReady : false,
+    db_error: dbError ? 'Database connection failed' : null
   });
 });
 
@@ -572,8 +596,8 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
-  const name = cleanStr(req.body.name);
-  const email = cleanStr(req.body.email).toLowerCase();
+  const name = cleanStr(req.body.name, MAX_TITLE_LEN);
+  const email = cleanStr(req.body.email, MAX_TITLE_LEN).toLowerCase();
   const rawSecret = typeof req.body.password === 'string' ? req.body.password : '';
   const role = VALID_ROLES.includes(req.body.role) ? req.body.role : 'PM';
 
@@ -624,7 +648,7 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
-  const email = cleanStr(req.body.email).toLowerCase();
+  const email = cleanStr(req.body.email, MAX_TITLE_LEN).toLowerCase();
   const rawSecret = typeof req.body.password === 'string' ? req.body.password : '';
   if (!email || !rawSecret) {
     return res.status(400).json({ error: 'Email and password are required.' });
@@ -694,8 +718,8 @@ app.get('/api/projects', requireAuth, async (req, res) => {
 });
 
 app.post('/api/projects', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
-  const name = cleanStr(req.body.name);
-  const description = cleanStr(req.body.description);
+  const name = cleanStr(req.body.name, MAX_TITLE_LEN);
+  const description = cleanStr(req.body.description, MAX_DESC_LEN);
   if (!name) return res.status(400).json({ error: 'Project name is required.' });
   try {
     let project;
@@ -740,9 +764,9 @@ app.put('/api/projects/:id', requireAuth, async (req, res) => {
     return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot edit projects. Allowed: PM, BA.` });
   }
 
-  const name = hasName ? cleanStr(req.body.name) : null;
+  const name = hasName ? cleanStr(req.body.name, MAX_TITLE_LEN) : null;
   if (hasName && !name) return res.status(400).json({ error: 'Project name cannot be empty.' });
-  const description = hasDesc ? cleanStr(req.body.description) : null;
+  const description = hasDesc ? cleanStr(req.body.description, MAX_DESC_LEN) : null;
   const archived = hasArchived ? Boolean(req.body.archived) : null;
 
   try {
@@ -782,8 +806,8 @@ app.put('/api/projects/:id', requireAuth, async (req, res) => {
 // --- EPICS ---
 app.post('/api/projects/:projectId/epics', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
-  const title = cleanStr(req.body.title);
-  const description = cleanStr(req.body.description);
+  const title = cleanStr(req.body.title, MAX_TITLE_LEN);
+  const description = cleanStr(req.body.description, MAX_DESC_LEN);
   const priority = VALID_PRIORITIES.includes(req.body.priority) ? req.body.priority : 'Medium';
   if (!projectId || !title) return res.status(400).json({ error: 'Epic title is required.' });
   try {
@@ -821,9 +845,9 @@ app.put('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res)
   const hasTitle = req.body.title !== undefined;
   const hasDesc = req.body.description !== undefined;
   const hasPrio = req.body.priority !== undefined;
-  const title = hasTitle ? cleanStr(req.body.title) : null;
+  const title = hasTitle ? cleanStr(req.body.title, MAX_TITLE_LEN) : null;
   if (hasTitle && !title) return res.status(400).json({ error: 'Epic title cannot be empty.' });
-  const description = hasDesc ? cleanStr(req.body.description) : null;
+  const description = hasDesc ? cleanStr(req.body.description, MAX_DESC_LEN) : null;
   const priority = hasPrio && VALID_PRIORITIES.includes(req.body.priority) ? req.body.priority : null;
 
   try {
@@ -884,8 +908,8 @@ app.delete('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, r
 // --- REQUIREMENTS ---
 app.post('/api/epics/:epicId/requirements', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const epicId = parseId(req.params.epicId);
-  const title = cleanStr(req.body.title);
-  const acceptance_criteria = cleanStr(req.body.acceptance_criteria);
+  const title = cleanStr(req.body.title, MAX_TITLE_LEN);
+  const acceptance_criteria = cleanStr(req.body.acceptance_criteria, MAX_DESC_LEN);
   if (!epicId || !title) return res.status(400).json({ error: 'Requirement title is required.' });
   try {
     const projectId = await getProjectIdForEpic(epicId);
@@ -923,9 +947,9 @@ app.put('/api/requirements/:id', requireAuth, requireRole('PM', 'BA'), async (re
   const hasTitle = req.body.title !== undefined;
   const hasCriteria = req.body.acceptance_criteria !== undefined;
   const hasEpic = req.body.epic_id !== undefined;
-  const title = hasTitle ? cleanStr(req.body.title) : null;
+  const title = hasTitle ? cleanStr(req.body.title, MAX_TITLE_LEN) : null;
   if (hasTitle && !title) return res.status(400).json({ error: 'Title cannot be empty.' });
-  const acceptance_criteria = hasCriteria ? cleanStr(req.body.acceptance_criteria) : null;
+  const acceptance_criteria = hasCriteria ? cleanStr(req.body.acceptance_criteria, MAX_DESC_LEN) : null;
   const epicId = hasEpic ? parseId(req.body.epic_id) : null;
 
   try {
@@ -986,10 +1010,13 @@ app.delete('/api/requirements/:id', requireAuth, requireRole('PM', 'BA'), async 
 // --- TEST CASES & STEPS ---
 app.post('/api/requirements/:reqId/tests', requireAuth, requireRole('PM', 'BA', 'QA'), async (req, res) => {
   const reqId = parseId(req.params.reqId);
-  const title = cleanStr(req.body.title);
+  const title = cleanStr(req.body.title, MAX_TITLE_LEN);
   const rawSteps = Array.isArray(req.body.steps) ? req.body.steps : [];
-  const steps = rawSteps.map(s => cleanStr(s)).filter(Boolean);
+  const steps = rawSteps.map(s => cleanStr(s, MAX_STEP_LEN)).filter(Boolean);
   if (!reqId || !title) return res.status(400).json({ error: 'Test case title is required.' });
+  if (steps.length === 0) {
+    return res.status(400).json({ error: 'At least one test step is required.' });
+  }
   try {
     const projectId = await getProjectIdForRequirement(reqId);
     if (!projectId) return res.status(404).json({ error: 'Requirement not found.' });
@@ -1054,7 +1081,7 @@ app.post('/api/tests/:id/copy', requireAuth, requireRole('PM', 'BA', 'QA'), asyn
       copy = {
         id: memory.nextIds.test++,
         requirement_id: orig.requirement_id,
-        title: `${orig.title} (Copy)`,
+        title: `${orig.title} (Copy)`.slice(0, MAX_TITLE_LEN),
         created_by: creator,
         created_at: new Date().toISOString()
       };
@@ -1078,7 +1105,7 @@ app.post('/api/tests/:id/copy', requireAuth, requireRole('PM', 'BA', 'QA'), asyn
       const orig = origRows[0];
       const { rows: copyRows } = await pool.query(
         'INSERT INTO test_cases (requirement_id, title, created_by) VALUES ($1, $2, $3) RETURNING *',
-        [orig.requirement_id, `${orig.title} (Copy)`, creator]
+        [orig.requirement_id, `${orig.title} (Copy)`.slice(0, MAX_TITLE_LEN), creator]
       );
       copy = copyRows[0];
       const { rows: origSteps } = await pool.query(
@@ -1128,6 +1155,7 @@ app.delete('/api/tests/:id', requireAuth, requireRole('PM', 'BA', 'QA'), async (
   if (!id) return res.status(400).json({ error: 'Invalid test ID.' });
   try {
     const projectId = await getProjectIdForTest(id);
+    if (!projectId) return res.status(404).json({ error: 'Test not found.' });
     if (!useDb) {
       const orig = memory.testCases.find(t => t.id === id);
       if (!orig) return res.status(404).json({ error: 'Test not found.' });
@@ -1207,7 +1235,7 @@ app.patch('/api/steps/:id', requireAuth, requireRole('PM', 'BA', 'QA'), async (r
 // --- SPRINTS ---
 app.post('/api/projects/:projectId/sprints', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
-  const name = cleanStr(req.body.name);
+  const name = cleanStr(req.body.name, MAX_TITLE_LEN);
   const status = VALID_SPRINT_STATUSES.includes(req.body.status) ? req.body.status : 'active';
   if (!projectId || !name) return res.status(400).json({ error: 'Sprint name is required.' });
   try {
@@ -1243,7 +1271,7 @@ app.patch('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, 
   if (!id) return res.status(400).json({ error: 'Invalid sprint ID.' });
   const hasName = req.body.name !== undefined;
   const hasStatus = req.body.status !== undefined;
-  const name = hasName ? cleanStr(req.body.name) : null;
+  const name = hasName ? cleanStr(req.body.name, MAX_TITLE_LEN) : null;
   if (hasName && !name) return res.status(400).json({ error: 'Sprint name cannot be empty.' });
   const status = hasStatus && VALID_SPRINT_STATUSES.includes(req.body.status) ? req.body.status : null;
 
@@ -1304,20 +1332,34 @@ app.post('/api/sprints/:sprintId/requirements', requireAuth, requireRole('PM', '
       const sprint = memory.sprints.find(s => s.id === sprintId);
       const requirement = memory.requirements.find(r => r.id === reqId);
       if (!sprint || !requirement) return res.status(404).json({ error: 'Sprint or requirement not found.' });
+      const reqProjectId = await getProjectIdForRequirement(reqId);
+      if (reqProjectId !== sprint.project_id) {
+        return res.status(400).json({ error: 'Requirement belongs to a different project.' });
+      }
       const exists = memory.sprintRequirements.some(sr => sr.sprint_id === sprintId && sr.requirement_id === reqId);
       if (!exists) memory.sprintRequirements.push({ sprint_id: sprintId, requirement_id: reqId });
       await addLog(sprint.project_id, 'SPRINT', 'REQ_ADDED', `${requirement.title} -> ${sprint.name}`, req.user);
       return res.status(201).json({ ok: true });
     }
+    const sp = await pool.query('SELECT project_id, name FROM sprints WHERE id = $1', [sprintId]);
+    const rq = await pool.query(
+      `SELECT r.title, e.project_id
+       FROM requirements r
+       JOIN epics e ON e.id = r.epic_id
+       WHERE r.id = $1`,
+      [reqId]
+    );
+    if (!sp.rows.length || !rq.rows.length) {
+      return res.status(404).json({ error: 'Sprint or requirement not found.' });
+    }
+    if (sp.rows[0].project_id !== rq.rows[0].project_id) {
+      return res.status(400).json({ error: 'Requirement belongs to a different project.' });
+    }
     await pool.query(
       'INSERT INTO sprint_requirements (sprint_id, requirement_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
       [sprintId, reqId]
     );
-    const sp = await pool.query('SELECT project_id, name FROM sprints WHERE id = $1', [sprintId]);
-    const rq = await pool.query('SELECT title FROM requirements WHERE id = $1', [reqId]);
-    if (sp.rows.length && rq.rows.length) {
-      await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_ADDED', `${rq.rows[0].title} -> ${sp.rows[0].name}`, req.user);
-    }
+    await addLog(sp.rows[0].project_id, 'SPRINT', 'REQ_ADDED', `${rq.rows[0].title} -> ${sp.rows[0].name}`, req.user);
     res.status(201).json({ ok: true });
   } catch (err) {
     console.error('Add sprint req error:', err.message);

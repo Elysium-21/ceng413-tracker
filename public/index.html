@@ -58,7 +58,6 @@
     .tab.active { background: var(--primary-soft); color: var(--primary); }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
     .card-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-    .card-header h2 { margin: 0; font-size: 20px; }
     .guide-banner { background: var(--primary-soft); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
     .alert-err { background: var(--err-bg); color: var(--err-fg); border-radius: 9px; padding: 10px 12px; font-size: 13px; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
@@ -216,7 +215,8 @@
         testsTitle: 'Test Cases & Execution',
         newTest: 'New test case',
         testTitle: 'Test case title (e.g. Capacity limit validation)',
-        testSteps: 'One step per line:\nOpen an active event\nTry booking ticket #101\nVerify "Capacity full" error appears',
+        testSteps: 'One step per line (at least 1 required):\nOpen an active event\nTry booking ticket #101\nVerify "Capacity full" error appears',
+        stepRequiredErr: 'Please enter at least one test step.',
         noTests: 'No test cases yet. Add a test case to verify requirements.',
         selectReqFirst: 'Create a requirement first.',
         selectEpicFirst: 'Create an epic first.',
@@ -338,7 +338,8 @@
         testsTitle: 'Test Senaryoları ve Koşum',
         newTest: 'Yeni test senaryosu',
         testTitle: 'Test başlığı (ör. Kontenjan sınırı kontrolü)',
-        testSteps: 'Her satıra bir adım yazın:\nEtkinliği aç\n101. bileti al\nKontenjan dolu uyarısını gör',
+        testSteps: 'Her satıra bir adım yazın (en az 1 adım zorunlu):\nEtkinliği aç\n101. bileti al\nKontenjan dolu uyarısını gör',
+        stepRequiredErr: 'En az bir test adımı girmeniz gerekiyor.',
         noTests: 'Henüz test senaryosu yok. Gereksinimleri doğrulamak için ekleyin.',
         selectReqFirst: 'Önce bir gereksinim oluşturun.',
         selectEpicFirst: 'Önce bir epik oluşturun.',
@@ -371,6 +372,7 @@
       lang: localStorage.getItem('sc_lang') || 'en',
       theme: localStorage.getItem('sc_theme') || 'light',
       dbMode: '...',
+      dbError: null,
       user: null,
       authMode: 'login',
       authError: '',
@@ -444,8 +446,9 @@
 
     async function init() {
       applyTheme();
-      const st = await api('/api/status').catch(() => ({ database: 'Unknown' }));
+      const st = await api('/api/status').catch(() => ({ database: 'Unknown', db_error: null }));
       state.dbMode = st.database;
+      state.dbError = st.db_error || null;
       const me = await api('/api/auth/me').catch(() => ({ user: null }));
       state.user = me.user || null;
       if (state.user) {
@@ -505,7 +508,7 @@
           <div class="brand">
             <div class="brand-icon">✓</div>
             <span>${esc(t('appName'))}</span>
-            <span class="badge neutral">${esc(t('mode'))}: ${esc(state.dbMode)}</span>
+            <span class="badge ${state.dbError ? 'failed' : 'neutral'}">${esc(t('mode'))}: ${esc(state.dbMode)}</span>
           </div>
           <div class="topbar-right">
             ${authArea}
@@ -529,8 +532,8 @@
             </div>
             ${state.authError ? `<div class="alert-err" style="margin-bottom:12px">${esc(state.authError)}</div>` : ''}
             <form id="authForm" style="display:grid;gap:10px">
-              ${isReg ? `<input name="name" required placeholder="${esc(t('fullName'))}" />` : ''}
-              <input name="email" type="email" required placeholder="${esc(t('email'))}" />
+              ${isReg ? `<input name="name" required maxlength="200" placeholder="${esc(t('fullName'))}" />` : ''}
+              <input name="email" type="email" required maxlength="200" placeholder="${esc(t('email'))}" />
               <input name="password" type="password" required minlength="6" placeholder="${esc(t('password'))}" />
               ${isReg ? `
                 <div>
@@ -567,8 +570,8 @@
             <h2 style="margin:0 0 8px">${esc(t('welcomeTitle'))}</h2>
             <p class="muted" style="margin:0 0 18px">${esc(t('welcomeDesc'))}</p>
             <form id="welcomeProjectForm" style="display:grid;gap:10px">
-              <input name="name" required placeholder="${esc(t('projectName'))}" autofocus />
-              <input name="description" placeholder="${esc(t('projectDesc'))}" />
+              <input name="name" required maxlength="200" placeholder="${esc(t('projectName'))}" autofocus />
+              <input name="description" maxlength="2000" placeholder="${esc(t('projectDesc'))}" />
               <button type="submit" class="primary">${esc(t('createProject'))} →</button>
             </form>
           </div>
@@ -695,14 +698,14 @@
           ${(state.showEpicForm || showGuide) ? `
             <form id="epicForm" class="form-box">
               <div class="form-row">
-                <input name="title" required placeholder="${esc(t('epicTitle'))}" />
+                <input name="title" required maxlength="200" placeholder="${esc(t('epicTitle'))}" />
                 <select name="priority">
                   <option value="High">${esc(t('prio_High'))}</option>
                   <option value="Medium" selected>${esc(t('prio_Medium'))}</option>
                   <option value="Low">${esc(t('prio_Low'))}</option>
                 </select>
               </div>
-              <input name="description" placeholder="${esc(t('epicDesc'))}" />
+              <input name="description" maxlength="2000" placeholder="${esc(t('epicDesc'))}" />
               <div class="row-actions">
                 <button type="submit" class="primary">${esc(t('save'))}</button>
                 ${!showGuide ? `<button type="button" data-action="toggle-form" data-form="epic">${esc(t('cancel'))}</button>` : ''}
@@ -778,9 +781,9 @@
               <form id="reqForm" class="form-box">
                 <div class="form-row">
                   <select name="epic_id" required>${epicOptions}</select>
-                  <input name="title" required placeholder="${esc(t('reqTitle'))}" />
+                  <input name="title" required maxlength="200" placeholder="${esc(t('reqTitle'))}" />
                 </div>
-                <input name="acceptance_criteria" placeholder="${esc(t('reqCriteria'))}" />
+                <input name="acceptance_criteria" maxlength="2000" placeholder="${esc(t('reqCriteria'))}" />
                 <div class="row-actions">
                   <button type="submit" class="primary">${esc(t('save'))}</button>
                   ${!showGuide ? `<button type="button" data-action="toggle-form" data-form="req">${esc(t('cancel'))}</button>` : ''}
@@ -834,9 +837,9 @@
               <form id="testForm" class="form-box">
                 <div class="form-row">
                   <select name="requirement_id" required>${reqOptions}</select>
-                  <input name="title" required placeholder="${esc(t('testTitle'))}" />
+                  <input name="title" required maxlength="200" placeholder="${esc(t('testTitle'))}" />
                 </div>
-                <textarea name="steps" rows="3" placeholder="${esc(t('testSteps'))}"></textarea>
+                <textarea name="steps" required rows="3" placeholder="${esc(t('testSteps'))}"></textarea>
                 <div class="row-actions">
                   <button type="submit" class="primary">${esc(t('save'))}</button>
                   ${!showGuide ? `<button type="button" data-action="toggle-form" data-form="test">${esc(t('cancel'))}</button>` : ''}
@@ -913,7 +916,7 @@
           ${(state.showSprintForm || !sprints.length) ? `
             <form id="sprintForm" class="form-box">
               <div class="form-row">
-                <input name="name" required placeholder="${esc(t('sprintName'))}" />
+                <input name="name" required maxlength="200" placeholder="${esc(t('sprintName'))}" />
                 <select name="status">
                   <option value="active">${esc(badgeLabel('active'))}</option>
                   <option value="planned">${esc(badgeLabel('planned'))}</option>
@@ -1018,8 +1021,8 @@
           <div class="modal-backdrop">
             <form id="modalForm" class="modal">
               <h3 style="margin:0">${esc(t('newProject'))}</h3>
-              <input name="name" required placeholder="${esc(t('projectName'))}" autofocus />
-              <input name="description" placeholder="${esc(t('projectDesc'))}" />
+              <input name="name" required maxlength="200" placeholder="${esc(t('projectName'))}" autofocus />
+              <input name="description" maxlength="2000" placeholder="${esc(t('projectDesc'))}" />
               <div class="row-actions" style="justify-content:flex-end">
                 <button type="button" data-action="close-modal">${esc(t('cancel'))}</button>
                 <button type="submit" class="primary">${esc(t('createProject'))}</button>
@@ -1033,8 +1036,8 @@
           <div class="modal-backdrop">
             <form id="modalForm" class="modal">
               <h3 style="margin:0">${esc(t('editProject'))}</h3>
-              <input name="name" required value="${esc(m.data.name)}" />
-              <input name="description" value="${esc(m.data.description || '')}" />
+              <input name="name" required maxlength="200" value="${esc(m.data.name)}" />
+              <input name="description" maxlength="2000" value="${esc(m.data.description || '')}" />
               <div class="row-actions" style="justify-content:flex-end">
                 <button type="button" data-action="close-modal">${esc(t('cancel'))}</button>
                 <button type="submit" class="primary">${esc(t('save'))}</button>
@@ -1048,13 +1051,13 @@
           <div class="modal-backdrop">
             <form id="modalForm" class="modal">
               <h3 style="margin:0">${esc(t('editEpic'))}</h3>
-              <input name="title" required value="${esc(m.data.title)}" />
+              <input name="title" required maxlength="200" value="${esc(m.data.title)}" />
               <select name="priority">
                 <option value="High" ${m.data.priority === 'High' ? 'selected' : ''}>${esc(t('prio_High'))}</option>
                 <option value="Medium" ${m.data.priority === 'Medium' ? 'selected' : ''}>${esc(t('prio_Medium'))}</option>
                 <option value="Low" ${m.data.priority === 'Low' ? 'selected' : ''}>${esc(t('prio_Low'))}</option>
               </select>
-              <input name="description" value="${esc(m.data.description || '')}" />
+              <input name="description" maxlength="2000" value="${esc(m.data.description || '')}" />
               <div class="row-actions" style="justify-content:flex-end">
                 <button type="button" data-action="close-modal">${esc(t('cancel'))}</button>
                 <button type="submit" class="primary">${esc(t('save'))}</button>
@@ -1071,8 +1074,8 @@
               <select name="epic_id">
                 ${state.ws.epics.map(e => `<option value="${e.id}" ${e.id === m.data.epic_id ? 'selected' : ''}>${esc(e.title)}</option>`).join('')}
               </select>
-              <input name="title" required value="${esc(m.data.title)}" />
-              <input name="acceptance_criteria" value="${esc(m.data.acceptance_criteria || '')}" />
+              <input name="title" required maxlength="200" value="${esc(m.data.title)}" />
+              <input name="acceptance_criteria" maxlength="2000" value="${esc(m.data.acceptance_criteria || '')}" />
               <div class="row-actions" style="justify-content:flex-end">
                 <button type="button" data-action="close-modal">${esc(t('cancel'))}</button>
                 <button type="submit" class="primary">${esc(t('save'))}</button>
@@ -1323,6 +1326,10 @@
           await refresh();
         } else if (e.target.id === 'testForm') {
           const steps = String(data.steps || '').split('\n').map(s => s.trim()).filter(Boolean);
+          if (!steps.length) {
+            notify(t('stepRequiredErr'));
+            return;
+          }
           await api(`/api/requirements/${data.requirement_id}/tests`, {
             method: 'POST', body: JSON.stringify({ title: data.title, steps })
           });
