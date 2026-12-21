@@ -130,12 +130,12 @@
         password: 'Password (min 6 characters)',
         role: 'Role',
         rolePM: 'PM — Full access (projects, epics, requirements, sprints, tests)',
-        roleBA: 'BA — Manage epics, requirements, sprints & tests',
+        roleBA: 'BA — View epics, requirements & sprints; run & manage tests',
         roleQA: 'QA — Run & manage tests (403 on epic/req/sprint delete)',
         authTitle: 'Welcome to Sprint-Check',
         authSubtitle: 'Sign in or create a team account so every requirement change and test run shows who made it.',
         qaWaitingTitle: 'No projects yet',
-        qaWaitingDesc: 'You are signed in as QA. Ask a PM or BA to create the first project, or sign out and register as PM.',
+        qaWaitingDesc: 'You are signed in as QA or BA. Ask a PM to create the first project, or sign out and register as PM.',
         roleLabel: 'Role',
         close: 'Close',
         newProject: 'New project',
@@ -253,12 +253,12 @@
         password: 'Şifre (en az 6 karakter)',
         role: 'Rol',
         rolePM: 'PM — Tam yetki (proje, epik, gereksinim, sprint, test)',
-        roleBA: 'BA — Epik, gereksinim, sprint ve test yönetimi',
+        roleBA: 'BA — Epik, gereksinim ve sprintleri görüntüleme; test koşma',
         roleQA: 'QA — Test oluşturma ve koşma (epik/gereksinim/sprint silmede 403)',
         authTitle: 'Sprint-Check\'e Hoş Geldiniz',
         authSubtitle: 'Her gereksinim değişikliğini ve test koşumunu kimin yaptığının görünmesi için giriş yapın veya hesap oluşturun.',
         qaWaitingTitle: 'Henüz proje yok',
-        qaWaitingDesc: 'QA rolüyle giriş yaptınız. İlk projeyi bir PM veya BA oluşturmalı ya da çıkış yapıp PM hesabıyla kayıt olabilirsiniz.',
+        qaWaitingDesc: 'QA veya BA rolüyle giriş yaptınız. İlk projeyi bir PM oluşturmalı ya da çıkış yapıp PM hesabıyla kayıt olabilirsiniz.',
         roleLabel: 'Rol',
         close: 'Kapat',
         newProject: 'Yeni proje',
@@ -399,6 +399,10 @@
     function esc(v) { return String(v ?? '').replace(/[&<>"']/g, ch => ESC_MAP[ch]); }
     function t(k) { return (I18N[state.lang] && I18N[state.lang][k]) || I18N.en[k] || k; }
     function badgeLabel(st) { return t('st_' + st) || String(st || '').toUpperCase(); }
+    function canManageEpics() { return Boolean(state.user && state.user.role === 'PM'); }
+    function canManageReqs() { return Boolean(state.user && state.user.role === 'PM'); }
+    function canManageSprints() { return Boolean(state.user && state.user.role === 'PM'); }
+    function canManageProjects() { return Boolean(state.user && state.user.role === 'PM'); }
 
     function applyTheme() {
       document.documentElement.setAttribute('data-theme', state.theme);
@@ -498,7 +502,7 @@
 
       const authArea = state.user ? `
         ${state.projects.length ? `<select id="projectSelect">${options}</select>` : ''}
-        <button class="primary" data-action="open-new-project">${esc(t('newProject'))}</button>
+        ${canManageProjects() ? `<button class="primary" data-action="open-new-project">${esc(t('newProject'))}</button>` : ''}
         <span class="badge role">${esc(t('roleLabel'))}: ${esc(state.user.role)}</span>
         <button data-action="logout">${esc(state.user.name)} · ${esc(t('signOut'))}</button>
       ` : '';
@@ -553,7 +557,7 @@
     }
 
     function renderWelcome() {
-      if (state.user && state.user.role === 'QA') {
+      if (!canManageProjects()) {
         return `
           <main class="shell">
             <div class="card wizard-center">
@@ -602,10 +606,12 @@
               <h1>${esc(p.name)}</h1>
               <p>${esc(p.description || 'CENG413 · Requirements, sprints & live test tracker')}${p.created_by ? ` · ${esc(t('by'))} ${esc(p.created_by)}` : ''}</p>
             </div>
-            <div class="row-actions">
-              <button class="sm" data-action="open-edit-project">${esc(t('edit'))}</button>
-              <button class="sm" data-action="toggle-archive-project">${esc(p.archived ? t('restore') : t('archive'))}</button>
-            </div>
+            ${canManageProjects() ? `
+              <div class="row-actions">
+                <button class="sm" data-action="open-edit-project">${esc(t('edit'))}</button>
+                <button class="sm" data-action="toggle-archive-project">${esc(p.archived ? t('restore') : t('archive'))}</button>
+              </div>
+            ` : ''}
           </div>
           <div class="stepper">
             ${pills.map(s => `
@@ -641,13 +647,13 @@
       const { summary, requirements, epics, sprints } = state.ws;
       const failedReqs = requirements.filter(r => r.derived_status === 'failed');
       const hasTest = requirements.some(r => r.tests.length > 0);
-      const nextStepBtn = !epics.length
+      const nextStepBtn = !epics.length && canManageEpics()
         ? `<button class="primary" data-action="goto-step" data-tab="epics">${esc(t('stepEpic'))} →</button>`
-        : !requirements.length
+        : !requirements.length && canManageReqs()
           ? `<button class="primary" data-action="goto-step" data-tab="requirements">${esc(t('stepReq'))} →</button>`
           : !hasTest
             ? `<button class="primary" data-action="goto-step" data-tab="tests">${esc(t('stepTest'))} →</button>`
-            : !sprints.length
+            : !sprints.length && canManageSprints()
               ? `<button class="primary" data-action="goto-step" data-tab="board">${esc(t('goToBoard'))}</button>`
               : '';
 
@@ -687,15 +693,16 @@
 
     function renderEpics() {
       const { epics } = state.ws;
-      const showGuide = epics.length === 0;
+      const allowEpics = canManageEpics();
+      const showGuide = epics.length === 0 && allowEpics;
       return `
         ${showGuide ? `<div class="guide-banner"><span>${esc(t('guideEpic'))}</span></div>` : ''}
         <div class="card">
           <div class="card-header">
             <h2>${esc(t('epicsTitle'))}</h2>
-            <button class="primary" data-action="toggle-form" data-form="epic">${esc(t('newEpic'))}</button>
+            ${allowEpics ? `<button class="primary" data-action="toggle-form" data-form="epic">${esc(t('newEpic'))}</button>` : ''}
           </div>
-          ${(state.showEpicForm || showGuide) ? `
+          ${(allowEpics && (state.showEpicForm || showGuide)) ? `
             <form id="epicForm" class="form-box">
               <div class="form-row">
                 <input name="title" required maxlength="200" placeholder="${esc(t('epicTitle'))}" />
@@ -720,9 +727,11 @@
               </div>
               <div class="row-actions">
                 <span class="badge ${esc(e.priority)}">${esc(t('prio_' + e.priority))}</span>
-                <button class="sm" data-action="add-req-for-epic" data-id="${e.id}">+ ${esc(t('stepReq'))}</button>
-                <button class="sm" data-action="open-edit-epic" data-id="${e.id}">${esc(t('edit'))}</button>
-                <button class="sm danger" data-action="delete-epic" data-id="${e.id}">${esc(t('delete'))}</button>
+                ${canManageReqs() ? `<button class="sm" data-action="add-req-for-epic" data-id="${e.id}">+ ${esc(t('stepReq'))}</button>` : ''}
+                ${allowEpics ? `
+                  <button class="sm" data-action="open-edit-epic" data-id="${e.id}">${esc(t('edit'))}</button>
+                  <button class="sm danger" data-action="delete-epic" data-id="${e.id}">${esc(t('delete'))}</button>
+                ` : ''}
               </div>
             </div>
           `).join('') : `<p class="muted" style="margin:0">${esc(t('noEpics'))}</p>`}
@@ -742,6 +751,7 @@
 
     function renderReqRowsHtml() {
       const list = getFilteredReqs();
+      const allowReqs = canManageReqs();
       if (!list.length) return `<p class="muted" style="margin:8px 0 0">${esc(t('noReqs'))}</p>`;
       return list.map(r => `
         <div class="row">
@@ -752,8 +762,10 @@
           <div class="row-actions">
             <span class="badge ${esc(r.derived_status)}">${esc(badgeLabel(r.derived_status))}</span>
             <button class="sm" data-action="open-req-tests" data-id="${r.id}">${esc(t('tabTests'))}</button>
-            <button class="sm" data-action="open-edit-req" data-id="${r.id}">${esc(t('edit'))}</button>
-            <button class="sm danger" data-action="delete-req" data-id="${r.id}">${esc(t('delete'))}</button>
+            ${allowReqs ? `
+              <button class="sm" data-action="open-edit-req" data-id="${r.id}">${esc(t('edit'))}</button>
+              <button class="sm danger" data-action="delete-req" data-id="${r.id}">${esc(t('delete'))}</button>
+            ` : ''}
           </div>
         </div>
       `).join('');
@@ -761,7 +773,8 @@
 
     function renderRequirements() {
       const { epics, requirements } = state.ws;
-      const showGuide = epics.length > 0 && requirements.length === 0;
+      const allowReqs = canManageReqs();
+      const showGuide = epics.length > 0 && requirements.length === 0 && allowReqs;
       const epicOptions = epics.map(e =>
         `<option value="${e.id}" ${e.id === state.selectedEpicForReq ? 'selected' : ''}>${esc(e.title)}</option>`
       ).join('');
@@ -774,10 +787,10 @@
         <div class="card">
           <div class="card-header">
             <h2>${esc(t('reqsTitle'))}</h2>
-            ${epics.length ? `<button class="primary" data-action="toggle-form" data-form="req">${esc(t('newReq'))}</button>` : ''}
+            ${(epics.length && allowReqs) ? `<button class="primary" data-action="toggle-form" data-form="req">${esc(t('newReq'))}</button>` : ''}
           </div>
-          ${!epics.length ? `<p class="muted">${esc(t('selectEpicFirst'))} <button class="sm primary" data-action="goto-step" data-tab="epics">${esc(t('stepEpic'))}</button></p>` : `
-            ${(state.showReqForm || showGuide) ? `
+          ${!epics.length ? `<p class="muted">${esc(t('selectEpicFirst'))}${canManageEpics() ? ` <button class="sm primary" data-action="goto-step" data-tab="epics">${esc(t('stepEpic'))}</button>` : ''}</p>` : `
+            ${(allowReqs && (state.showReqForm || showGuide)) ? `
               <form id="reqForm" class="form-box">
                 <div class="form-row">
                   <select name="epic_id" required>${epicOptions}</select>
@@ -832,7 +845,7 @@
               ${requirements.length ? `<button class="primary" data-action="toggle-form" data-form="test">${esc(t('newTest'))}</button>` : ''}
             </div>
           </div>
-          ${!requirements.length ? `<p class="muted">${esc(t('selectReqFirst'))} <button class="sm primary" data-action="goto-step" data-tab="requirements">${esc(t('stepReq'))}</button></p>` : `
+          ${!requirements.length ? `<p class="muted">${esc(t('selectReqFirst'))}${canManageReqs() ? ` <button class="sm primary" data-action="goto-step" data-tab="requirements">${esc(t('stepReq'))}</button>` : ''}</p>` : `
             ${(state.showTestForm || showGuide) ? `
               <form id="testForm" class="form-box">
                 <div class="form-row">
@@ -880,6 +893,7 @@
 
     function renderBoard() {
       const { sprints, requirements } = state.ws;
+      const allowSprints = canManageSprints();
       const activeSprint = sprints.find(s => s.id === state.selectedSprintId) || null;
       const sprintReqIds = new Set(activeSprint ? activeSprint.requirement_ids : []);
       const inSprint = requirements.filter(r => sprintReqIds.has(r.id));
@@ -895,7 +909,7 @@
           <div class="b-card-title" data-action="open-req-tests" data-id="${r.id}">${esc(r.code)} · ${esc(r.title)}</div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
             <span class="muted">${r.tests.length} ${esc(t('linkedTests'))}</span>
-            <button class="sm danger" data-action="remove-sprint-req" data-sprint="${activeSprint.id}" data-req="${r.id}">${esc(t('remove'))}</button>
+            ${allowSprints ? `<button class="sm danger" data-action="remove-sprint-req" data-sprint="${activeSprint.id}" data-req="${r.id}">${esc(t('remove'))}</button>` : ''}
           </div>
         </div>
       `;
@@ -910,10 +924,10 @@
                   ${sprints.map(s => `<option value="${s.id}" ${s.id === state.selectedSprintId ? 'selected' : ''}>${esc(s.name)} (${esc(badgeLabel(s.status))})</option>`).join('')}
                 </select>
               ` : ''}
-              <button class="primary" data-action="toggle-form" data-form="sprint">${esc(t('newSprint'))}</button>
+              ${allowSprints ? `<button class="primary" data-action="toggle-form" data-form="sprint">${esc(t('newSprint'))}</button>` : ''}
             </div>
           </div>
-          ${(state.showSprintForm || !sprints.length) ? `
+          ${(allowSprints && (state.showSprintForm || !sprints.length)) ? `
             <form id="sprintForm" class="form-box">
               <div class="form-row">
                 <input name="name" required maxlength="200" placeholder="${esc(t('sprintName'))}" />
@@ -930,22 +944,24 @@
             </form>
           ` : ''}
           ${!activeSprint ? `<p class="muted" style="margin:0">${esc(t('noSprints'))}</p>` : `
-            <div class="form-row" style="align-items:center;margin-bottom:10px">
-              <select id="sprintStateSelect">
-                <option value="planned" ${activeSprint.status === 'planned' ? 'selected' : ''}>${esc(badgeLabel('planned'))}</option>
-                <option value="active" ${activeSprint.status === 'active' ? 'selected' : ''}>${esc(badgeLabel('active'))}</option>
-                <option value="completed" ${activeSprint.status === 'completed' ? 'selected' : ''}>${esc(badgeLabel('completed'))}</option>
-              </select>
-              ${available.length ? `
-                <form id="sprintAddReqForm" style="display:flex;gap:8px;flex:2">
-                  <select name="requirement_id" style="flex:1">
-                    ${available.map(r => `<option value="${r.id}">${esc(r.code)} · ${esc(r.title)}</option>`).join('')}
-                  </select>
-                  <button type="submit" class="primary">${esc(t('add'))}</button>
-                </form>
-              ` : ''}
-              <button class="sm danger" data-action="delete-sprint" data-id="${activeSprint.id}" style="flex:0">${esc(t('delete'))}</button>
-            </div>
+            ${allowSprints ? `
+              <div class="form-row" style="align-items:center;margin-bottom:10px">
+                <select id="sprintStateSelect">
+                  <option value="planned" ${activeSprint.status === 'planned' ? 'selected' : ''}>${esc(badgeLabel('planned'))}</option>
+                  <option value="active" ${activeSprint.status === 'active' ? 'selected' : ''}>${esc(badgeLabel('active'))}</option>
+                  <option value="completed" ${activeSprint.status === 'completed' ? 'selected' : ''}>${esc(badgeLabel('completed'))}</option>
+                </select>
+                ${available.length ? `
+                  <form id="sprintAddReqForm" style="display:flex;gap:8px;flex:2">
+                    <select name="requirement_id" style="flex:1">
+                      ${available.map(r => `<option value="${r.id}">${esc(r.code)} · ${esc(r.title)}</option>`).join('')}
+                    </select>
+                    <button type="submit" class="primary">${esc(t('add'))}</button>
+                  </form>
+                ` : ''}
+                <button class="sm danger" data-action="delete-sprint" data-id="${activeSprint.id}" style="flex:0">${esc(t('delete'))}</button>
+              </div>
+            ` : ''}
             <div class="muted">${esc(t('progress'))}: ${pct}% (${verified.length}/${inSprint.length} ${esc(t('verifiedOf'))})${activeSprint.created_by ? ` · ${esc(t('by'))} ${esc(activeSprint.created_by)}` : ''}</div>
             <div class="progress-wrap"><div class="progress-bar" style="width:${pct}%"></div></div>
             <div class="board">
@@ -1158,39 +1174,45 @@
         } else if (action === 'set-tab' || action === 'goto-step') {
           state.tab = btn.dataset.tab;
           if (action === 'goto-step') {
-            if (state.tab === 'epics') state.showEpicForm = true;
-            if (state.tab === 'requirements') state.showReqForm = true;
+            if (state.tab === 'epics' && canManageEpics()) state.showEpicForm = true;
+            if (state.tab === 'requirements' && canManageReqs()) state.showReqForm = true;
             if (state.tab === 'tests') state.showTestForm = true;
           }
           render();
         } else if (action === 'toggle-form') {
           const f = btn.dataset.form;
-          if (f === 'epic') state.showEpicForm = !state.showEpicForm;
-          if (f === 'req') state.showReqForm = !state.showReqForm;
+          if (f === 'epic' && canManageEpics()) state.showEpicForm = !state.showEpicForm;
+          if (f === 'req' && canManageReqs()) state.showReqForm = !state.showReqForm;
           if (f === 'test') state.showTestForm = !state.showTestForm;
-          if (f === 'sprint') state.showSprintForm = !state.showSprintForm;
+          if (f === 'sprint' && canManageSprints()) state.showSprintForm = !state.showSprintForm;
           render();
         } else if (action === 'open-new-project') {
+          if (!canManageProjects()) return;
           state.modal = { type: 'new-project' };
           render();
         } else if (action === 'open-edit-project') {
+          if (!canManageProjects()) return;
           state.modal = { type: 'edit-project', data: state.ws.project };
           render();
         } else if (action === 'open-edit-epic') {
+          if (!canManageEpics()) return;
           const data = state.ws.epics.find(x => x.id === id);
           if (data) { state.modal = { type: 'edit-epic', data }; render(); }
         } else if (action === 'open-edit-req') {
+          if (!canManageReqs()) return;
           const data = state.ws.requirements.find(x => x.id === id);
           if (data) { state.modal = { type: 'edit-req', data }; render(); }
         } else if (action === 'close-modal') {
           state.modal = null;
           render();
         } else if (action === 'toggle-archive-project') {
+          if (!canManageProjects()) return;
           await api(`/api/projects/${state.ws.project.id}`, {
             method: 'PUT', body: JSON.stringify({ archived: !state.ws.project.archived })
           });
           await refresh();
         } else if (action === 'add-req-for-epic') {
+          if (!canManageReqs()) return;
           state.selectedEpicForReq = id;
           state.showReqForm = true;
           state.tab = 'requirements';
@@ -1200,9 +1222,11 @@
           state.tab = 'tests';
           render();
         } else if (action === 'delete-epic') {
+          if (!canManageEpics()) return;
           await api(`/api/epics/${id}`, { method: 'DELETE' });
           await refresh();
         } else if (action === 'delete-req') {
+          if (!canManageReqs()) return;
           await api(`/api/requirements/${id}`, { method: 'DELETE' });
           await refresh();
         } else if (action === 'copy-test') {
@@ -1220,9 +1244,11 @@
           });
           await refresh();
         } else if (action === 'delete-sprint') {
+          if (!canManageSprints()) return;
           await api(`/api/sprints/${id}`, { method: 'DELETE' });
           await refresh();
         } else if (action === 'remove-sprint-req') {
+          if (!canManageSprints()) return;
           await api(`/api/sprints/${btn.dataset.sprint}/requirements/${btn.dataset.req}`, { method: 'DELETE' });
           await refresh();
         } else if (action === 'toggle-gaps') {
@@ -1247,6 +1273,7 @@
           state.selectedSprintId = Number(e.target.value);
           render();
         } else if (e.target.id === 'sprintStateSelect' && state.selectedSprintId) {
+          if (!canManageSprints()) return;
           await api(`/api/sprints/${state.selectedSprintId}`, {
             method: 'PATCH', body: JSON.stringify({ status: e.target.value })
           });
