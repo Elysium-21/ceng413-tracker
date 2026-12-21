@@ -18,9 +18,14 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // Cloudflare (in front of VibeHub) injects its Web Analytics beacon into HTML pages:
+  // the script comes from static.cloudflareinsights.com and reports to cloudflareinsights.com.
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"
+    "default-src 'self'; " +
+      "script-src 'self' https://static.cloudflareinsights.com; " +
+      "connect-src 'self' https://cloudflareinsights.com; " +
+      "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"
   );
   next();
 });

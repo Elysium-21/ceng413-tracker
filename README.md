@@ -22,7 +22,7 @@ Requirements, epics, test cases, sprints, traceability matrix, and role-based au
   - Test cases and test runs: `PM`, `BA`, and `QA`.
   - A requirement can only move to an epic of its own project.
 - **Accounts:** The role sent at sign-up is ignored. The first account becomes `PM` while no PM exists; every later account starts as `QA`, and a PM assigns roles in the **Team** dialog (`PATCH /api/users/:id/role`). The last PM cannot be demoted.
-- **Security headers:** `Content-Security-Policy` (scripts only from the app itself, see `public/app.js`), `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy`.
+- **Security headers:** `Content-Security-Policy` (scripts only from the app itself, see `public/app.js`, plus the Cloudflare Web Analytics beacon that Cloudflare injects in front of VibeHub), `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy`.
 - **Health probes:** `/healthz` and `/readyz` return `200 OK` without auth middleware.
 - **Config & secrets:** All runtime settings come from environment variables; no API keys or secrets are stored in source or `Dockerfile`.
 

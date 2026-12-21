@@ -159,7 +159,10 @@ test('roles, permissions, requirement moves and security headers', async t => {
   await t.test('responses carry CSP and HSTS; the page has no inline script', async () => {
     for (const url of ['/healthz', '/', '/api/status']) {
       const res = await fetch(base + url);
-      assert.match(res.headers.get('content-security-policy') || '', /default-src 'self'/);
+      const csp = res.headers.get('content-security-policy') || '';
+      assert.match(csp, /default-src 'self'/);
+      assert.match(csp, /script-src 'self' https:\/\/static\.cloudflareinsights\.com;/);
+      assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
       assert.match(res.headers.get('strict-transport-security') || '', /max-age=31536000/);
     }
     const html = await (await fetch(`${base}/`)).text();
