@@ -29,3 +29,13 @@ npm install
 npm start
 curl -sf http://localhost:8080/healthz
 curl -sf http://localhost:8080/readyz
+
+
+AI Usage Log
+AI assistance was used during development, configuration, and testing:
+
+Development & Deployment (PM): Used AI guidance for RBAC enforcement, Docker setup, and wiring external PostgreSQL persistence via DATABASE_URL on VibeHub.
+
+QA & Testing (QA): Used Claude to assist with test scenarios and reporting.
+
+AI Error & Fix: Initial run instructions suggested npm ci, which fails without package-lock.json; updated the documentation to npm install. Early deployment checks also pointed to managed database add-ons that are unavailable in this VibeHub setup, so persistence was documented via external DATABASE_URL configuration instead.
