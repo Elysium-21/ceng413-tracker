@@ -17,6 +17,11 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'"
+  );
   next();
 });
 
@@ -42,6 +47,8 @@ const VALID_PRIORITIES = ['High', 'Medium', 'Low'];
 const VALID_SPRINT_STATUSES = ['planned', 'active', 'completed'];
 const VALID_STEP_STATUSES = ['pending', 'passed', 'failed'];
 const VALID_ROLES = ['PM', 'BA', 'QA'];
+// Self-registered accounts get this role; only a PM can change it afterwards.
+const DEFAULT_SIGNUP_ROLE = 'QA';
 
 const SESSION_COOKIE = 'sc_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -162,6 +169,12 @@ function clearSessionCookie(req, res) {
 
 function publicUser(u) {
   return { id: u.id, name: u.name, email: u.email, role: u.role };
+}
+
+async function countUsersWithRole(role) {
+  if (!useDb) return memory.users.filter(u => u.role === role).length;
+  const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM users WHERE role = $1', [role]);
+  return rows[0].n;
 }
 
 async function createSession(userId) {
@@ -599,7 +612,6 @@ app.post('/api/auth/register', async (req, res) => {
   const name = cleanStr(req.body.name, MAX_TITLE_LEN);
   const email = cleanStr(req.body.email, MAX_TITLE_LEN).toLowerCase();
   const rawSecret = typeof req.body.password === 'string' ? req.body.password : '';
-  const role = VALID_ROLES.includes(req.body.role) ? req.body.role : 'PM';
 
   if (!name || name.length < 2) {
     return res.status(400).json({ error: 'Full name is required (min 2 chars).' });
@@ -612,6 +624,9 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   try {
+    // The requested role is ignored: the first account becomes PM while no PM exists,
+    // everyone else starts as QA until a PM assigns another role.
+    const role = (await countUsersWithRole('PM')) === 0 ? 'PM' : DEFAULT_SIGNUP_ROLE;
     const passwordHash = await hashPassword(rawSecret);
     let user;
     if (!useDb) {
@@ -688,6 +703,54 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
+// --- USERS & ROLES (PM only) ---
+app.get('/api/users', requireAuth, requireRole('PM'), async (req, res) => {
+  try {
+    if (!useDb) {
+      return res.json([...memory.users].sort((a, b) => a.id - b.id).map(publicUser));
+    }
+    const { rows } = await pool.query('SELECT id, name, email, role FROM users ORDER BY id ASC');
+    res.json(rows.map(publicUser));
+  } catch (err) {
+    console.error('List users error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+app.patch('/api/users/:id/role', requireAuth, requireRole('PM'), async (req, res) => {
+  const id = parseId(req.params.id);
+  const role = req.body.role;
+  if (!id) return res.status(400).json({ error: 'Invalid user ID.' });
+  if (!VALID_ROLES.includes(role)) {
+    return res.status(400).json({ error: `Role must be one of: ${VALID_ROLES.join(', ')}.` });
+  }
+  try {
+    let target;
+    if (!useDb) {
+      target = memory.users.find(u => u.id === id);
+    } else {
+      const { rows } = await pool.query('SELECT id, name, email, role FROM users WHERE id = $1', [id]);
+      target = rows[0];
+    }
+    if (!target) return res.status(404).json({ error: 'User not found.' });
+    if (target.role === 'PM' && role !== 'PM' && (await countUsersWithRole('PM')) <= 1) {
+      return res.status(400).json({ error: 'At least one PM is required.' });
+    }
+    if (!useDb) {
+      target.role = role;
+      return res.json(publicUser(target));
+    }
+    const { rows } = await pool.query(
+      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, name, email, role',
+      [role, id]
+    );
+    res.json(publicUser(rows[0]));
+  } catch (err) {
+    console.error('Update role error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
 // --- WORKSPACE ---
 app.get('/api/projects/:projectId/workspace', requireAuth, async (req, res) => {
   const projectId = parseId(req.params.projectId);
@@ -717,7 +780,7 @@ app.get('/api/projects', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/projects', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.post('/api/projects', requireAuth, requireRole('PM'), async (req, res) => {
   const name = cleanStr(req.body.name, MAX_TITLE_LEN);
   const description = cleanStr(req.body.description, MAX_DESC_LEN);
   if (!name) return res.status(400).json({ error: 'Project name is required.' });
@@ -760,8 +823,8 @@ app.put('/api/projects/:id', requireAuth, async (req, res) => {
   if (hasArchived && req.user.role !== 'PM') {
     return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot archive or restore projects. Allowed: PM.` });
   }
-  if ((hasName || hasDesc) && !['PM', 'BA'].includes(req.user.role)) {
-    return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot edit projects. Allowed: PM, BA.` });
+  if ((hasName || hasDesc) && req.user.role !== 'PM') {
+    return res.status(403).json({ error: `Forbidden: ${req.user.role} role cannot edit projects. Allowed: PM.` });
   }
 
   const name = hasName ? cleanStr(req.body.name, MAX_TITLE_LEN) : null;
@@ -804,7 +867,7 @@ app.put('/api/projects/:id', requireAuth, async (req, res) => {
 });
 
 // --- EPICS ---
-app.post('/api/projects/:projectId/epics', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.post('/api/projects/:projectId/epics', requireAuth, requireRole('PM'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
   const title = cleanStr(req.body.title, MAX_TITLE_LEN);
   const description = cleanStr(req.body.description, MAX_DESC_LEN);
@@ -839,7 +902,7 @@ app.post('/api/projects/:projectId/epics', requireAuth, requireRole('PM', 'BA'),
   }
 });
 
-app.put('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.put('/api/epics/:id', requireAuth, requireRole('PM'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid epic ID.' });
   const hasTitle = req.body.title !== undefined;
@@ -878,7 +941,7 @@ app.put('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res)
   }
 });
 
-app.delete('/api/epics/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.delete('/api/epics/:id', requireAuth, requireRole('PM'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid epic ID.' });
   try {
@@ -951,15 +1014,26 @@ app.put('/api/requirements/:id', requireAuth, requireRole('PM', 'BA'), async (re
   if (hasTitle && !title) return res.status(400).json({ error: 'Title cannot be empty.' });
   const acceptance_criteria = hasCriteria ? cleanStr(req.body.acceptance_criteria, MAX_DESC_LEN) : null;
   const epicId = hasEpic ? parseId(req.body.epic_id) : null;
+  if (hasEpic && !epicId) return res.status(400).json({ error: 'Invalid epic ID.' });
 
   try {
+    if (hasEpic) {
+      // A requirement may only move between epics of its own project.
+      const currentProjectId = await getProjectIdForRequirement(id);
+      if (!currentProjectId) return res.status(404).json({ error: 'Requirement not found.' });
+      const targetProjectId = await getProjectIdForEpic(epicId);
+      if (!targetProjectId) return res.status(400).json({ error: 'Target epic not found.' });
+      if (targetProjectId !== currentProjectId) {
+        return res.status(400).json({ error: 'Target epic belongs to a different project.' });
+      }
+    }
     let requirement;
     if (!useDb) {
       requirement = memory.requirements.find(x => x.id === id);
       if (!requirement) return res.status(404).json({ error: 'Requirement not found.' });
       if (hasTitle) requirement.title = title;
       if (hasCriteria) requirement.acceptance_criteria = acceptance_criteria;
-      if (epicId) requirement.epic_id = epicId;
+      if (hasEpic) requirement.epic_id = epicId;
     } else {
       const { rows } = await pool.query(
         `UPDATE requirements
@@ -1233,7 +1307,7 @@ app.patch('/api/steps/:id', requireAuth, requireRole('PM', 'BA', 'QA'), async (r
 });
 
 // --- SPRINTS ---
-app.post('/api/projects/:projectId/sprints', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.post('/api/projects/:projectId/sprints', requireAuth, requireRole('PM'), async (req, res) => {
   const projectId = parseId(req.params.projectId);
   const name = cleanStr(req.body.name, MAX_TITLE_LEN);
   const status = VALID_SPRINT_STATUSES.includes(req.body.status) ? req.body.status : 'active';
@@ -1266,7 +1340,7 @@ app.post('/api/projects/:projectId/sprints', requireAuth, requireRole('PM', 'BA'
   }
 });
 
-app.patch('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.patch('/api/sprints/:id', requireAuth, requireRole('PM'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid sprint ID.' });
   const hasName = req.body.name !== undefined;
@@ -1301,7 +1375,7 @@ app.patch('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, 
   }
 });
 
-app.delete('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.delete('/api/sprints/:id', requireAuth, requireRole('PM'), async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'Invalid sprint ID.' });
   try {
@@ -1323,7 +1397,7 @@ app.delete('/api/sprints/:id', requireAuth, requireRole('PM', 'BA'), async (req,
   }
 });
 
-app.post('/api/sprints/:sprintId/requirements', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.post('/api/sprints/:sprintId/requirements', requireAuth, requireRole('PM'), async (req, res) => {
   const sprintId = parseId(req.params.sprintId);
   const reqId = parseId(req.body.requirement_id);
   if (!sprintId || !reqId) return res.status(400).json({ error: 'Valid sprintId and requirement_id required.' });
@@ -1367,7 +1441,7 @@ app.post('/api/sprints/:sprintId/requirements', requireAuth, requireRole('PM', '
   }
 });
 
-app.delete('/api/sprints/:sprintId/requirements/:reqId', requireAuth, requireRole('PM', 'BA'), async (req, res) => {
+app.delete('/api/sprints/:sprintId/requirements/:reqId', requireAuth, requireRole('PM'), async (req, res) => {
   const sprintId = parseId(req.params.sprintId);
   const reqId = parseId(req.params.reqId);
   if (!sprintId || !reqId) return res.status(400).json({ error: 'Valid sprintId and requirement_id required.' });

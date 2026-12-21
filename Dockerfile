@@ -1,9 +1,10 @@
-FROM node:22-alpine AS builder
+# Pinned: node 22.24.0 on Alpine 3.25, multi-arch index digest from Docker Hub (2026-12-16).
+FROM node:22.24.0-alpine3.25@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
-FROM node:22-alpine
+FROM node:22.24.0-alpine3.25@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 WORKDIR /app
 
 RUN apk update && apk upgrade --no-cache && \
